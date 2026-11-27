@@ -149,9 +149,17 @@ def create_app(config=None):
 
     @app.after_request
     def set_headers(response):
+        # This pinned MathJax bundle injects three fixed menu stylesheets even
+        # when its menu is disabled. Allow only those exact styles on boards.
+        mathjax_styles = (
+            "style-src 'self' "
+            "'sha256-JLEjeN9e5dGsz5475WyRaoA4eQOdNPxDIeUhclnJDCE=' "
+            "'sha256-mQyxHEuwZJqpxCw3SLmc4YOySNKXunyu2Oiz1r3/wAE=' "
+            "'sha256-OCf+kv5Asiwp++8PIevKBYSgnNLNUZvxAp4a7wMLuKA='; "
+        ) if request.endpoint == "whiteboard.board" else ""
         response.headers["Content-Security-Policy"] = (
             "default-src 'self'; img-src 'self' data: blob:; media-src 'self' blob:; object-src 'none'; base-uri 'self'; "
-            f"form-action 'self' {app.config['AUTH0_ORIGIN']}; frame-ancestors 'none'"
+            + mathjax_styles + f"form-action 'self' {app.config['AUTH0_ORIGIN']}; frame-ancestors 'none'"
         )
         response.headers["X-Content-Type-Options"] = "nosniff"
         response.headers["Referrer-Policy"] = "no-referrer"

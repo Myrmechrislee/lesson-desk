@@ -66,6 +66,21 @@ def test_whiteboard_access_is_lesson_scoped(app, database, users, role, allowed)
         assert b"Circular functions" in page.data
 
 
+def test_whiteboard_csp_allows_only_the_pinned_mathjax_styles(app, database, users):
+    lesson = lesson_record(database, users, "student", now() - timedelta(minutes=1))
+    client = sign_in(app, users["tutor"])
+    response = client.get(f"/lessons/{lesson['_id']}/whiteboard")
+    policy = response.headers["Content-Security-Policy"]
+    assert b"whiteboard-math.js" in response.data
+    assert "style-src 'self'" in policy
+    for digest in ("JLEjeN9e5dGsz5475WyRaoA4eQOdNPxDIeUhclnJDCE=",
+                   "mQyxHEuwZJqpxCw3SLmc4YOySNKXunyu2Oiz1r3/wAE=",
+                   "OCf+kv5Asiwp++8PIevKBYSgnNLNUZvxAp4a7wMLuKA="):
+        assert f"'sha256-{digest}'" in policy
+    assert "unsafe-inline" not in policy
+    assert "style-src" not in client.get("/").headers["Content-Security-Policy"]
+
+
 def test_multipage_pdf_upload_and_cross_lesson_asset_protection(app, database, users):
     lesson = lesson_record(database, users, "student", now() - timedelta(minutes=1))
     other = lesson_record(database, users, "sibling", now() + timedelta(days=2))

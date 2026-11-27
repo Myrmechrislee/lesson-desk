@@ -1,0 +1,42 @@
+{% extends 'base.html' %}
+{% from 'ui.html' import header, empty %}
+{% block title %}Email notifications · Lesson Desk{% endblock %}
+{% block content %}
+{% call header('Email notifications', 'Pending, sent, failed, and skipped email delivery history.') %}
+  <a class="button secondary" href="{{ url_for('billing.index') }}">Invoice history</a>
+{% endcall %}
+<section class="panel">
+  <div class="panel-head"><h2>Delivery history</h2><span class="meta">{{ total }} {{ 'email' if total == 1 else 'emails' }}</span></div>
+  <nav class="email-filters" aria-label="Filter email notifications">
+    {% for value, label in [('all', 'All'), ('pending', 'Pending'), ('sent', 'Sent'), ('failed', 'Failed'), ('skipped', 'Skipped')] %}
+      <a href="{{ url_for('email_notifications.index', state=value) }}"{% if selected == value %} aria-current="page"{% endif %}>{{ label }}</a>
+    {% endfor %}
+  </nav>
+  {% if notifications %}
+  <div class="table-wrap">
+    <table>
+      <thead><tr><th scope="col">Email</th><th scope="col">Recipient</th><th scope="col">Type</th><th scope="col">Status</th><th scope="col">Queued</th><th scope="col">Sent</th></tr></thead>
+      <tbody>
+        {% for notice in notifications %}
+        <tr>
+          <td><strong>{{ notice.subject }}</strong>{% if notice.reason %}<small>{{ notice.reason }}</small>{% endif %}</td>
+          <td>{{ notice.recipient or 'Recipient no longer available' }}</td>
+          <td>{{ notice.kind|capitalize }}</td>
+          <td><span class="pill {{ notice.state }}">{{ 'Pending' if notice.state == 'queued' else notice.state|capitalize }}</span>{% if notice.state in ['queued', 'sending', 'failed'] and notice.attempts %}<small>{{ notice.attempts }} of 3 attempts</small>{% endif %}</td>
+          <td class="no-wrap">{{ notice.created_at|stamp }}</td>
+          <td class="no-wrap">{{ notice.sent_at|stamp if notice.sent_at else '—' }}</td>
+        </tr>
+        {% endfor %}
+      </tbody>
+    </table>
+  </div>
+  {% else %}{{ empty('No email notifications in this view.') }}{% endif %}
+  {% if page > 1 or page * page_size < total %}
+    <nav class="email-pages" aria-label="Email history pages">
+      {% if page > 1 %}<a class="button secondary" href="{{ url_for('email_notifications.index', state=selected, page=page-1) }}">Previous</a>{% endif %}
+      <span class="meta">Page {{ page }}</span>
+      {% if page * page_size < total %}<a class="button secondary" href="{{ url_for('email_notifications.index', state=selected, page=page+1) }}">Next</a>{% endif %}
+    </nav>
+  {% endif %}
+</section>
+{% endblock %}

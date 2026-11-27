@@ -259,6 +259,9 @@ small { display: block; }
   line-height: 1.35;
 }
 .pill.completed, .pill.paid { color: #20533e; background: #dfeee0; }
+.pill.sent { color: #20533e; background: #dfeee0; }
+.pill.failed { color: #842d24; background: #fce9e4; }
+.pill.queued, .pill.sending { color: var(--amber); background: var(--amber-bg); }
 .pill.cancelled_late, .pill.unpaid, .pill.did_not_attend { color: var(--amber); background: var(--amber-bg); }
 .pill.overdue { color: #842d24; background: #fce9e4; }
 .pill.cancelled { color: #535d55; background: #edeeea; }
@@ -348,6 +351,9 @@ input[type="checkbox"] { accent-color: var(--green); width: 1rem; height: 1rem; 
 .form-actions { margin-top: .2rem; }
 .invoice-generator .meta { margin: .75rem 0 0; }
 .table-wrap { overflow-x: auto; }
+.email-filters, .email-pages { display: flex; flex-wrap: wrap; align-items: center; gap: .65rem; padding: .8rem 1.25rem; }
+.email-filters a { color: var(--green); text-decoration: none; padding: .35rem .6rem; border-radius: 7px; font-size: .85rem; font-weight: 650; }
+.email-filters a[aria-current="page"] { background: #dfeee0; }
 table { width: 100%; border-collapse: collapse; font-size: .86rem; }
 th, td { text-align: left; padding: .72rem .8rem; }
 th:first-child, td:first-child { padding-left: 1.25rem; }

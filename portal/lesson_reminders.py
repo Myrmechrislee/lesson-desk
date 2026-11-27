@@ -13,6 +13,7 @@ from pymongo import ReturnDocument
 from .billing import email_configuration_reason, email_error_reason
 from .calendar_feed import account_scope
 from .core import Problem, boundary, db, email_field, now, people, stamp, zone
+from .email_notifications import sync_reminder
 
 MAX_ATTEMPTS = 3
 
@@ -52,8 +53,10 @@ def enqueue_reminders(timestamp=None):
             version = hashlib.sha256((lesson["start_at"].isoformat() + lesson["end_at"].isoformat()).encode()).hexdigest()[:20]
             queue.update_one({"_id": f"lesson:{lesson['_id']}:{user['_id']}:{version}"}, {"$setOnInsert": {
                 "kind": "lesson", "user_id": user["_id"], "lesson_id": lesson["_id"], "start_at": lesson["start_at"],
-                "end_at": lesson["end_at"], "state": "queued", "attempts": 0, "next_at": timestamp, "created_at": timestamp,
+                "end_at": lesson["end_at"], "recipient": user["email"],
+                "state": "queued", "attempts": 0, "next_at": timestamp, "created_at": timestamp,
             }}, upsert=True)
+            sync_reminder(queue.find_one({"_id": f"lesson:{lesson['_id']}:{user['_id']}:{version}"}))
     window = weekly_window(timestamp)
     if window:
         start, end = window
@@ -61,8 +64,9 @@ def enqueue_reminders(timestamp=None):
         for user in recipients(upcoming):
             queue.update_one({"_id": f"week:{start}:{user['_id']}"}, {"$setOnInsert": {
                 "kind": "week", "user_id": user["_id"], "week_start": start.isoformat(), "week_end": end.isoformat(),
-                "state": "queued", "attempts": 0, "next_at": timestamp, "created_at": timestamp,
+                "recipient": user["email"], "state": "queued", "attempts": 0, "next_at": timestamp, "created_at": timestamp,
             }}, upsert=True)
+            sync_reminder(queue.find_one({"_id": f"week:{start}:{user['_id']}"}))
 
 
 def current_message(job, timestamp):
@@ -149,7 +153,9 @@ def deliver_next_reminder():
                 update["next_at"] = now() + timedelta(seconds=30 * 2 ** (job["attempts"] - 1))
             current_app.logger.warning("Lesson reminder delivery %s (%s).", "stopped" if stopped else "will retry", type(error).__name__)
         else:
-            update = {"state": "sent", "sent_at": now()}
+            update = {"state": "sent", "sent_at": now(), "sent_to": contents[0], "subject": contents[1]}
             unset.update({"reason": "", "next_at": ""})
-    queue.update_one({"_id": job["_id"], "lease": lease}, {"$set": update, "$unset": unset})
+    result = queue.update_one({"_id": job["_id"], "lease": lease}, {"$set": update, "$unset": unset})
+    if result.matched_count:
+        sync_reminder(queue.find_one({"_id": job["_id"]}))
     return True

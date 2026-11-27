@@ -12,7 +12,7 @@ from flask_wtf.csrf import CSRFError
 from pymongo import MongoClient
 from werkzeug.exceptions import HTTPException, SecurityError
 
-from . import accounts, ai, announcements, billing, calendar_feed, calls, comments, homework, lessons, planning, settings, whiteboard
+from . import accounts, ai, announcements, billing, calendar_feed, calls, comments, email_notifications, homework, lessons, planning, settings, whiteboard
 from . import markdown as markdown_feature
 from .core import Problem, clock_label, day_label, db, money, now, object_id, preferences, stamp, zone
 from .reminders import setup_reminders
@@ -110,7 +110,7 @@ def create_app(config=None):
     app.config["WTF_CSRF_SSL_STRICT"] = False
 
     accounts.configure_oidc(app)
-    for feature in (accounts, announcements, lessons, homework, billing, calendar_feed, whiteboard, markdown_feature, comments, planning, ai, calls, settings):
+    for feature in (accounts, announcements, lessons, homework, billing, email_notifications, calendar_feed, whiteboard, markdown_feature, comments, planning, ai, calls, settings):
         app.register_blueprint(feature.bp)
 
     app.jinja_env.filters.update(stamp=stamp, clock_label=clock_label, day_label=day_label, money=money,

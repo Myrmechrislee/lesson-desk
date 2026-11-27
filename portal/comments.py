@@ -251,6 +251,11 @@ def read_notification(notification_id):
     notification = db().notifications.find_one({"_id": object_id(notification_id), "user_id": g.user["_id"]})
     if not notification:
         abort(404)
+    if notification["kind"] == "homework":
+        from .homework import get_assignment
+        get_assignment(notification["target_id"])
+        db().notifications.update_one({"_id": notification["_id"], "user_id": g.user["_id"]}, {"$set": {"read_at": now()}})
+        return redirect(url_for("homework.detail", homework_id=notification["target_id"]), code=303)
     get_target(notification["kind"], notification["target_id"])
     get_comment(notification["kind"], notification["target_id"], notification["comment_id"])
     db().notifications.update_one({"_id": notification["_id"], "user_id": g.user["_id"]}, {"$set": {"read_at": now()}})

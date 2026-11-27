@@ -17,6 +17,7 @@ from .core import (
     day_label, money, now, object_id, people, requires, text_field, zone,
 )
 from .invoice_pdf import invoice_pdf
+from .email_notifications import sync_invoice, supersede_invoice
 
 bp = Blueprint("billing", __name__)
 INVOICE_STATUSES = {"unpaid": "Not paid", "paid": "Paid", "overdue": "Overdue"}
@@ -160,6 +161,7 @@ def generate(tutor_id, parent_id):
         }
         invoice["pdf"] = Binary(invoice_pdf(invoice))
         database.invoices.insert_one(invoice, session=transaction)
+        sync_invoice(invoice, session=transaction)
         database.lessons.update_many(
             {"_id": {"$in": [lesson["_id"] for lesson in lessons]}},
             {"$set": {"invoice_id": invoice["_id"]}}, session=transaction,
@@ -353,12 +355,18 @@ def save_edit(invoice_id):
         "recipient", "supplier", "due_on", "lines", "total_cents", "status", "note",
     ) if key in invoice}
     history.update(revision=revision, replaced_at=timestamp, replaced_by=g.user["_id"])
-    result = db().invoices.update_one(
-        {"_id": invoice["_id"], "delivery.state": {"$ne": "sending"}, **invoice_revision_query(invoice)},
-        {"$set": changes, "$push": {"edit_history": history}},
-    )
-    if not result.matched_count:
-        raise Problem("This invoice changed or began sending while you were editing it. Reload it and try again.", 409)
+    def persist(transaction):
+        result = db().invoices.update_one(
+            {"_id": invoice["_id"], "delivery.state": {"$ne": "sending"}, **invoice_revision_query(invoice)},
+            {"$set": changes, "$push": {"edit_history": history}}, session=transaction,
+        )
+        if not result.matched_count:
+            raise Problem("This invoice changed or began sending while you were editing it. Reload it and try again.", 409)
+        supersede_invoice(invoice, session=transaction)
+        if action == "send":
+            sync_invoice({**invoice, **changes}, session=transaction)
+
+    atomic(persist)
     flash("Invoice updated and queued for email delivery." if action == "send" else "Invoice updated. You can resend the revised PDF from invoice history.")
     return redirect(url_for("billing.index"), code=303)
 
@@ -373,12 +381,19 @@ def resend(invoice_id):
     if state == "failed" and g.user["role"] != "admin":
         raise Problem("An administrator must resume this stopped email delivery.", 403)
     timestamp = now()
-    result = db().invoices.update_one(
-        {"_id": invoice["_id"], "delivery.state": state, **invoice_revision_query(invoice)},
-        {"$set": {"delivery": queue_invoice_delivery(invoice, timestamp)}, "$inc": {"revision": 1}},
-    )
-    if not result.matched_count:
-        raise Problem("This invoice changed. Reload it and try again.", 409)
+    new_delivery = queue_invoice_delivery(invoice, timestamp)
+
+    def persist(transaction):
+        result = db().invoices.update_one(
+            {"_id": invoice["_id"], "delivery.state": state, **invoice_revision_query(invoice)},
+            {"$set": {"delivery": new_delivery}, "$inc": {"revision": 1}}, session=transaction,
+        )
+        if not result.matched_count:
+            raise Problem("This invoice changed. Reload it and try again.", 409)
+        supersede_invoice(invoice, session=transaction)
+        sync_invoice({**invoice, "delivery": new_delivery}, session=transaction)
+
+    atomic(persist)
     flash("Invoice queued for email delivery.")
     return redirect(url_for("billing.index"), code=303)
 
@@ -421,6 +436,7 @@ def retry_delivery(invoice_id):
         if not db().invoices.find_one({"_id": object_id(invoice_id)}, {"_id": 1}):
             abort(404)
         raise Problem("Only email deliveries that have stopped can be retried.", 409)
+    sync_invoice(db().invoices.find_one({"_id": object_id(invoice_id)}, {"number": 1, "delivery": 1, "recipient": 1, "issued_at": 1}))
     flash("Email delivery resumed. It will stop again after three unsuccessful attempts.")
     return redirect(url_for("billing.index"), code=303)
 
@@ -522,8 +538,10 @@ def deliver_next():
     else:
         update = {"delivery.state": "sent", "delivery.sent_at": now()}
         unset.update({"delivery.reason": "", "delivery.next_at": ""})
-    invoices.update_one(
+    result = invoices.update_one(
         {"_id": invoice["_id"], "delivery.lease": lease},
         {"$set": update, "$unset": unset},
     )
+    if result.matched_count:
+        sync_invoice(invoices.find_one({"_id": invoice["_id"]}, {"number": 1, "delivery": 1, "recipient": 1, "issued_at": 1}))
     return True

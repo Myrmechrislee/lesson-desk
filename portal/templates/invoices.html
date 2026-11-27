@@ -5,8 +5,9 @@
 {% set is_tutor = g.user.role == 'tutor' %}
 {% set is_admin = g.user.role == 'admin' %}
 {% set is_staff = is_tutor or is_admin %}
-{% call header('Email delivery' if is_admin else 'Invoices', 'Review, edit, and resend invoices or retry stopped deliveries.' if is_admin else 'Amounts in AUD') %}
+{% call header('Invoice history' if is_admin else 'Invoices', 'Review, edit, and resend invoices or retry stopped deliveries.' if is_admin else 'Amounts in AUD') %}
   {% if is_tutor %}<a class="button secondary" href="{{ url_for('billing.profile') }}">Billing profile</a>{% endif %}
+  {% if is_admin %}<a class="button secondary" href="{{ url_for('email_notifications.index') }}">All email notifications</a>{% endif %}
 {% endcall %}
 {% if is_tutor %}
   <section class="panel form-panel invoice-generator">

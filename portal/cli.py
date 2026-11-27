@@ -11,6 +11,7 @@ from .core import ROLES, Problem, atomic, boundary, db, email_field, ensure_inde
 from .recurring import maintain_series
 from .lesson_reminders import enqueue_reminders, deliver_next_reminder
 from .onboarding import deliver_next_onboarding
+from .email_notifications import deliver_next_homework, reconcile_existing
 
 
 def seed_records(tutor, parent, student):
@@ -72,6 +73,7 @@ def register_commands(app):
     def init_db():
         """Create the MongoDB indexes."""
         ensure_indexes()
+        reconcile_existing()
         click.echo("MongoDB indexes are ready.")
 
     @app.cli.command("bootstrap-admin")
@@ -143,11 +145,15 @@ def register_commands(app):
     @app.cli.command("invoice-worker")
     @click.option("--once", is_flag=True, help="Process the current queue and exit.")
     def invoice_worker(once):
-        """Extend bookings and deliver onboarding, invoices and lesson reminders."""
+        """Extend bookings and deliver onboarding, invoices, homework and lesson reminders."""
         if not app.config["SMTP_HOST"] or not app.config["MAIL_FROM"]:
             app.logger.warning("Configure SMTP_HOST and MAIL_FROM to deliver portal emails.")
+        reconciled = False
         while True:
             try:
+                if not reconciled:
+                    reconcile_existing()
+                    reconciled = True
                 maintain_series()
                 refresh_overdue()
                 enqueue_reminders()
@@ -156,6 +162,8 @@ def register_commands(app):
                 while deliver_next():
                     pass
                 while deliver_next_reminder():
+                    pass
+                while deliver_next_homework():
                     pass
             except PyMongoError:
                 if once:

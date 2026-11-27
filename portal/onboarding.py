@@ -12,6 +12,7 @@ from pymongo import ReturnDocument
 
 from .billing import email_configuration_reason, email_error_reason
 from .core import Problem, db, email_field, now
+from .email_notifications import sync_onboarding
 
 MAX_ATTEMPTS = 3
 
@@ -20,14 +21,17 @@ def enqueue_onboarding(parent_id, *, existing_account=False, student_id=None, tr
     """Queue once per parent or newly linked child, in the relationship transaction."""
     timestamp = now()
     key = f"student:{parent_id}:{student_id}" if student_id else f"welcome:{parent_id}"
+    parent = db().users.find_one({"_id": parent_id}, {"email": 1}, session=transaction)
     db().onboarding_deliveries.update_one({"_id": key}, {"$setOnInsert": {
         "parent_id": parent_id, "student_id": student_id, "existing_account": existing_account,
+        "recipient": parent.get("email", "") if parent else "",
         "state": "queued", "attempts": 0, "next_at": timestamp, "created_at": timestamp,
     }}, upsert=True, session=transaction)
     db().onboarding_deliveries.update_one({"_id": key, "state": "skipped"}, {
         "$set": {"state": "queued", "attempts": 0, "next_at": timestamp},
         "$unset": {"reason": ""},
     }, session=transaction)
+    sync_onboarding(db().onboarding_deliveries.find_one({"_id": key}, session=transaction), session=transaction)
 
 
 def onboarding_contents(job):
@@ -143,10 +147,14 @@ def deliver_next_onboarding():
         current_app.logger.warning("Onboarding email delivery %s (%s).", "stopped" if stopped else "will retry", type(error).__name__)
     else:
         if contents:
-            update = {"state": "sent", "sent_at": now(), "student_ids": [student["_id"] for student in contents["students"]]}
+            update = {"state": "sent", "sent_at": now(), "student_ids": [student["_id"] for student in contents["students"]],
+                      "sent_to": contents["parent"]["email"],
+                      "subject": "Your child's Lesson Desk access" if contents["student_access_only"] else "Welcome to Lesson Desk"}
             unset["reason"] = ""
         else:
             update = {"state": "skipped", "reason": "Account links changed, or the welcome email already included this child."}
         unset["next_at"] = ""
-    queue.update_one({"_id": job["_id"], "lease": lease}, {"$set": update, "$unset": unset})
+    result = queue.update_one({"_id": job["_id"], "lease": lease}, {"$set": update, "$unset": unset})
+    if result.matched_count:
+        sync_onboarding(queue.find_one({"_id": job["_id"]}))
     return True

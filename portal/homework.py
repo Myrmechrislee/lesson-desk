@@ -10,6 +10,7 @@ from flask import (
 from pymongo.errors import PyMongoError
 
 from .core import Problem, atomic, date_field, db, lock_accounts, now, object_id, people, requires, text_field, zone
+from .email_notifications import queue_homework
 from .lessons import enrollment_for, tutor_students
 from .uploads import FILE_ACCEPT, selected_uploads
 
@@ -109,6 +110,19 @@ def save_attachments(assignment, contents, kind, transaction):
     ], session=transaction)
 
 
+def notify_homework(assignment, recipients, message, email_kind, transaction, *, submitted_at=None):
+    timestamp = now()
+    recipients = {user["_id"]: user for user in recipients if user and user.get("active")}
+    if not recipients:
+        return
+    db().notifications.insert_many([{
+        "user_id": user["_id"], "kind": "homework", "target_id": assignment["_id"],
+        "created_at": timestamp, "read_at": None, "message": message,
+    } for user in recipients.values()], session=transaction)
+    for user in recipients.values():
+        queue_homework(assignment, user, email_kind, session=transaction, submitted_at=submitted_at)
+
+
 @bp.post("/homework/new")
 @requires("tutor")
 def create():
@@ -137,6 +151,10 @@ def create():
         }
         assignment["_id"] = db().homework.insert_one(assignment, session=transaction).inserted_id
         save_attachments(assignment, contents, "assignment", transaction)
+        student = db().users.find_one({"_id": student_id, "active": True}, session=transaction)
+        parent = db().users.find_one({"_id": student.get("parent_id"), "role": "parent", "active": True}, session=transaction) if student.get("parent_id") else None
+        notify_homework(assignment, [student, parent], f"Homework assigned: {title}.",
+                        "homework assigned", transaction)
         return assignment["_id"]
 
     homework_id = atomic(assign)
@@ -190,12 +208,23 @@ def submit(homework_id):
         ):
             raise Problem("Upload your work or write homework notes before submitting.")
         update = {"$set": {"submission_notes": notes, "submitted_by": g.user["_id"]}}
+        new_submission = action == "submit" and (
+            not current.get("submitted_at") or current.get("submission_source") != "family"
+            or current.get("submission_notes") != notes
+        )
         if action == "submit":
-            update["$set"]["submitted_at"] = now()
+            submitted_at = now() if new_submission else current["submitted_at"]
+            update["$set"]["submitted_at"] = submitted_at
             update["$set"]["submission_source"] = "family"
         else:
             update["$unset"] = {"submitted_at": "", "submission_source": ""}
         db().homework.update_one({"_id": current["_id"]}, update, session=transaction)
+        if new_submission:
+            tutor = db().users.find_one({"_id": current["tutor_id"], "role": "tutor", "active": True}, session=transaction)
+            student = db().users.find_one({"_id": current["student_id"]}, {"name": 1}, session=transaction)
+            notify_homework(current, [tutor],
+                            f"{student['name'] if student else 'Student'} submitted homework: {current['title']}.",
+                            "homework submitted", transaction, submitted_at=submitted_at)
 
     atomic(save)
     flash("Completed homework submitted for marking." if action == "submit" else "Homework notes saved.")

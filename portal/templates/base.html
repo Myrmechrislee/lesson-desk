@@ -22,7 +22,7 @@
   {% set role = g.user.role %}
   {% set endpoint = request.endpoint or '' %}
   {% set nav = {
-    'admin': [('accounts.index', 'Accounts', 'accounts'), ('accounts.students', 'Students & topics', 'links'), ('lessons.index', 'Lessons', 'lessons'), ('lessons.availability', 'Availability', 'availability'), ('announcements.index', 'Announcements', 'announcements'), ('billing.index', 'Email delivery', 'invoices')],
+    'admin': [('accounts.index', 'Accounts', 'accounts'), ('accounts.students', 'Students & topics', 'links'), ('lessons.index', 'Lessons', 'lessons'), ('lessons.availability', 'Availability', 'availability'), ('announcements.index', 'Announcements', 'announcements'), ('email_notifications.index', 'Email notifications', 'invoices')],
     'tutor': [('lessons.index', 'Lessons', 'lessons'), ('lessons.availability', 'Availability', 'availability'), ('homework.index', 'Homework', 'homework'), ('announcements.index', 'Announcements', 'announcements'), ('billing.index', 'Invoices', 'invoices'), ('billing.profile', 'Billing profile', 'profile')],
     'parent': [('lessons.index', 'Lessons & feedback', 'lessons'), ('lessons.availability', 'Availability', 'availability'), ('homework.index', 'Homework', 'homework'), ('announcements.index', 'Announcements', 'announcements'), ('billing.index', 'Invoices', 'invoices')],
     'student': [('homework.index', 'Homework', 'homework'), ('lessons.index', 'Lessons & feedback', 'lessons'), ('announcements.index', 'Announcements', 'announcements')]
@@ -32,6 +32,7 @@
      'availability' if endpoint == 'lessons.availability' else
      'lessons' if request.blueprint == 'calls' else
      'profile' if endpoint == 'billing.profile' else
+     'invoices' if request.blueprint == 'email_notifications' else
      'invoices' if request.blueprint == 'billing' else request.blueprint %}
   {% from 'ui.html' import tab_icon %}
   {% set tabs = [('lessons.index', 'Lessons', 'lessons'), ('accounts.index', 'Accounts', 'accounts'), ('lessons.availability', 'Availability', 'availability'), ('comments.notifications', 'Alerts', 'comments')] if role == 'admin' else

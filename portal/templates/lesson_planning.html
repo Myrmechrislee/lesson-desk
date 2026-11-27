@@ -17,6 +17,6 @@
         </form>
       {% elif lesson.get('lesson_plan') %}<div class="markdown-body">{{ lesson.lesson_plan|markdown }}</div>{% else %}<p class="meta">No lesson plan has been set.</p>{% endif %}
     </div>
-    {% if course_plan %}<aside class="lesson-course-timeline"><h3>Course timeline</h3>{% set timeline = course_timeline %}{% set timeline_topic_id = course_topic._id %}{% include 'course_timeline.html' %}</aside>{% endif %}
+    {% if course_plan %}<aside class="lesson-course-timeline"><h3>Course timeline</h3>{% if g.user.role == 'tutor' and course_timeline %}<p class="meta">Mark goals when covered, regardless of the target date.</p>{% endif %}{% set timeline = course_timeline %}{% set timeline_topic_id = course_topic._id %}{% include 'course_timeline.html' %}</aside>{% endif %}
   </div>
 </section>

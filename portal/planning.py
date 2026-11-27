@@ -128,7 +128,7 @@ def timeline(plan, reference=None):
     rows = sorted(plan.get("goals", []), key=goal_date)
     pending = [row for row in rows if not row["completed"]]
     past = [row for row in pending if goal_date(row) <= reference_day]
-    current = (past[-1] if past else pending[0]) if pending else None
+    current = (past[0] if past else pending[0]) if pending else None
     return [{**row, "due_date": goal_date(row).isoformat(), "state": "completed" if row["completed"] else (
         "current" if current and row["id"] == current["id"] else "future" if goal_date(row) > reference_day else "past"
     )} for row in rows]

@@ -60,6 +60,17 @@ def test_timeline_highlights_current_pending_goal_and_preserves_completed_state(
     assert [row["state"] for row in rows] == ["completed", "current"]
 
 
+def test_timeline_keeps_earliest_unmet_goal_current_when_lesson_is_behind():
+    plan = planning.validate_plan(valid_plan(goals=[
+        {"id": str(ObjectId()), "title": str(day), "due_at": f"2026-12-0{day}", "completed": False}
+        for day in (1, 2, 3)
+    ]))
+    reference = datetime(2026, 12, 4, tzinfo=UTC)
+    assert [row["state"] for row in planning.timeline(plan, reference)] == ["current", "past", "past"]
+    plan["goals"][0]["completed"] = True
+    assert [row["state"] for row in planning.timeline(plan, reference)] == ["completed", "current", "past"]
+
+
 def test_board_render_is_bounded_and_contains_negative_direction_strokes():
     rows = [{"type": "text", "text": "x + 2 = 4", "x": 0, "y": 0, "w": 200, "h": 70, "font": 20},
             {"type": "path", "x": 10, "y": 80, "w": 100, "h": 50, "points": [[0, 0], [100, 50]], "color": "#ff0000"},
@@ -103,6 +114,23 @@ def test_course_plan_auth_markdown_upload_json_and_revision(app, database, users
     assert post(tutor, path + f"/goals/{'a' * 24}", completed="yes").status_code == 303
     checked = database.course_plans.find_one({"_id": topic["_id"]})
     assert checked["goals"][0]["completed"] and checked["revision"] == 2
+
+
+def test_tutor_can_check_course_goals_from_the_whiteboard(app, database, users):
+    topic = database.enrollments.find_one({"student_id": users["student"]["_id"]})
+    database.course_plans.insert_one({"_id": topic["_id"], "revision": 1, **planning.validate_plan(valid_plan())})
+    lesson = lesson_record(database, users, "student", datetime.now(UTC) - timedelta(minutes=1), topic_id=topic["_id"])
+    tutor = sign_in(app, users["tutor"])
+    lesson_page = tutor.get(f"/lessons/{lesson['_id']}").get_data(as_text=True)
+    assert 'target="_blank" rel="noopener">Open whiteboard' in lesson_page
+    board_url = f"/lessons/{lesson['_id']}/whiteboard"
+    board_page = tutor.get(board_url).get_data(as_text=True)
+    assert "Course goals" in board_page
+    assert f"/course-plans/{topic['_id']}/goals/{'a' * 24}" in board_page
+    assert 'aria-label="Mark Solve linear equations achieved"' in board_page
+    assert post(tutor, f"/course-plans/{topic['_id']}/goals/{'a' * 24}", completed="yes").status_code == 303
+    updated = tutor.get(board_url).get_data(as_text=True)
+    assert 'aria-label="Mark Solve linear equations not achieved"' in updated
 
 
 def test_delete_course_plan_requires_confirmation_revision_and_topic_access(app, database, users):

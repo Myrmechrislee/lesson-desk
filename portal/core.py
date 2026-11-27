@@ -300,6 +300,7 @@ def ensure_indexes():
     database.change_requests.create_index([("parent_id", 1), ("created_at", -1)])
     database.change_requests.create_index([("student_id", 1), ("status", 1)])
     database.homework.create_index([("tutor_id", 1), ("created_at", -1)])
+    database.homework.create_index([("tutor_id", 1), ("student_id", 1), ("created_at", -1), ("_id", -1)])
     database.homework.create_index([("student_id", 1), ("created_at", -1)])
     database.homework_photos.create_index([("homework_id", 1), ("created_at", 1)])
     database.announcements.create_index([("created_at", -1), ("_id", -1)])

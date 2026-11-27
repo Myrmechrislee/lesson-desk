@@ -80,7 +80,15 @@ def clean_element(element, element_id, lesson_id):
         text = element.get("text", "")
         if not isinstance(text, str) or len(text) > 8000 or "\x00" in text:
             raise Problem("Keep each text object to 8,000 characters.")
-        result.update(text=text, font=number(element.get("font", 24), 12, 120))
+        font_family = element.get("font_family", "sans")
+        font_weight = element.get("font_weight", 400)
+        text_style = element.get("text_style", "body")
+        if not isinstance(font_family, str) or font_family not in {"sans", "serif", "mono"} or type(font_weight) is not int or font_weight not in {400, 600, 700}:
+            raise Problem("Choose a supported text font and weight.")
+        if not isinstance(text_style, str) or text_style not in {"title", "subtitle", "body", "caption", "custom"}:
+            raise Problem("Choose a supported text style.")
+        result.update(text=text, font=number(element.get("font", 24), 12, 120),
+                      font_family=font_family, font_weight=font_weight, text_style=text_style)
     if kind == "path":
         points = element.get("points")
         if not isinstance(points, list) or not 1 <= len(points) <= 4000:
@@ -110,11 +118,14 @@ def clean_element(element, element_id, lesson_id):
 def board(lesson_id):
     lesson = accessible_lesson(lesson_id)
     student = people([lesson["student_id"]]).get(lesson["student_id"])
+    from .planning import lesson_context
+    context = lesson_context(lesson)
     return render_template("whiteboard.html", lesson=lesson,
                            student_name=student["name"] if student else "Student",
                            lesson_date=lesson["start_at"].astimezone(zone()).date().isoformat(),
                            call_enabled=lesson["status"] not in {"cancelled", "cancelled_late"},
-                           call_ice_servers=ice_servers() if lesson["status"] not in {"cancelled", "cancelled_late"} else [])
+                           call_ice_servers=ice_servers() if lesson["status"] not in {"cancelled", "cancelled_late"} else [],
+                           **context)
 
 
 @bp.get("/lessons/<lesson_id>/whiteboard/state")
@@ -290,6 +301,24 @@ def pdf_pages(data):
     return pages
 
 
+def store_assets(lesson, assets, filename):
+    for asset in assets:
+        asset.update(_id=ObjectId(), lesson_id=lesson["_id"], filename=filename, created_at=now(), uploaded_by=g.user["_id"])
+    load_board(lesson["_id"])
+
+    def persist(transaction):
+        # Serialize the quota check with other imports for the same lesson.
+        db().whiteboards.update_one({"_id": lesson["_id"]}, {"$inc": {"upload_revision": 1}}, session=transaction)
+        count = db().whiteboard_assets.count_documents({"lesson_id": lesson["_id"]}, session=transaction)
+        if count + len(assets) > MAX_ASSETS:
+            raise Problem("This lesson has reached its limit of 200 uploaded pages and images.")
+        db().whiteboard_assets.insert_many(assets, session=transaction)
+
+    atomic(persist)
+    return {"assets": [{"id": str(asset["_id"]), "width": asset["width"], "height": asset["height"],
+                        "filename": filename, "page": asset.get("page")} for asset in assets]}, 201
+
+
 @bp.post("/lessons/<lesson_id>/whiteboard/assets")
 @requires("tutor", "parent", "student")
 def upload(lesson_id):
@@ -309,21 +338,44 @@ def upload(lesson_id):
         data = prepare_photo(file)
         with Image.open(BytesIO(data)) as image:
             assets = [{"data": data, "width": image.width, "height": image.height, "mimetype": "image/jpeg"}]
-    for asset in assets:
-        asset.update(_id=ObjectId(), lesson_id=lesson["_id"], filename=filename, created_at=now(), uploaded_by=g.user["_id"])
-    load_board(lesson["_id"])
+    return store_assets(lesson, assets, filename)
 
-    def persist(transaction):
-        # Serialize the quota check with other imports for the same lesson.
-        db().whiteboards.update_one({"_id": lesson["_id"]}, {"$inc": {"upload_revision": 1}}, session=transaction)
-        count = db().whiteboard_assets.count_documents({"lesson_id": lesson["_id"]}, session=transaction)
-        if count + len(assets) > MAX_ASSETS:
-            raise Problem("This lesson has reached its limit of 200 uploaded pages and images.")
-        db().whiteboard_assets.insert_many(assets, session=transaction)
 
-    atomic(persist)
-    return {"assets": [{"id": str(asset["_id"]), "width": asset["width"], "height": asset["height"],
-                        "filename": filename, "page": asset.get("page")} for asset in assets]}, 201
+@bp.get("/lessons/<lesson_id>/whiteboard/homework")
+@requires("tutor", "parent", "student")
+def homework_files(lesson_id):
+    lesson = accessible_lesson(lesson_id)
+    assignments = list(db().homework.find({"tutor_id": lesson["tutor_id"], "student_id": lesson["student_id"]},
+                                          {"title": 1}).sort([("created_at", -1), ("_id", -1)]).limit(5))
+    files = db().homework_photos.find({"homework_id": {"$in": [row["_id"] for row in assignments]}},
+                                     {"homework_id": 1, "filename": 1, "mimetype": 1, "kind": 1}).sort(
+                                         [("created_at", -1), ("_id", -1)])
+    grouped = {row["_id"]: [] for row in assignments}
+    for file in files:
+        mimetype = file.get("mimetype", "image/jpeg")
+        grouped[file["homework_id"]].append({"id": str(file["_id"]), "filename": file.get("filename", "Homework photo"),
+                                              "kind": file.get("kind") or "submission",
+                                              "supported": mimetype in {"image/jpeg", "application/pdf"}})
+    return {"assignments": [{"title": row["title"], "files": grouped[row["_id"]]} for row in assignments]}
+
+
+@bp.post("/lessons/<lesson_id>/whiteboard/homework/<file_id>")
+@requires("tutor", "parent", "student")
+def import_homework_file(lesson_id, file_id):
+    lesson = accessible_lesson(lesson_id)
+    source = db().homework_photos.find_one({"_id": object_id(file_id)})
+    if not source or not db().homework.find_one({"_id": source["homework_id"], "tutor_id": lesson["tutor_id"],
+                                                "student_id": lesson["student_id"]}, {"_id": 1}):
+        abort(404)
+    mimetype = source.get("mimetype", "image/jpeg")
+    if mimetype == "application/pdf":
+        assets = pdf_pages(source["data"])
+    elif mimetype == "image/jpeg":
+        with Image.open(BytesIO(source["data"])) as image:
+            assets = [{"data": source["data"], "width": image.width, "height": image.height, "mimetype": "image/jpeg"}]
+    else:
+        raise Problem("Convert this homework file to PDF before adding it to the whiteboard.")
+    return store_assets(lesson, assets, source.get("filename", "Homework file"))
 
 
 @bp.get("/lessons/<lesson_id>/whiteboard/assets/<asset_id>")

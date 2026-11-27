@@ -1,10 +1,13 @@
 from datetime import timedelta
 from io import BytesIO
 
+from bson import ObjectId
 from PIL import Image
 import pytest
 from reportlab.pdfgen import canvas
 
+from portal.core import Problem
+from portal.whiteboard import clean_element
 from test_portal import app, database, users, csrf, lesson_record, now, sign_in
 
 
@@ -19,6 +22,17 @@ def json_post(client, path, data):
 def text_object(key="working", **extra):
     return {"id": key, "type": "text", "x": 10, "y": 20, "w": 300, "h": 80,
             "text": "x² + y² = 1", "font": 24, "color": "#243d35", "z": 1, **extra}
+
+
+def test_text_font_styles_are_validated_and_saved():
+    element = clean_element(text_object(font=48, font_family="serif", font_weight=700,
+                                        text_style="title", color="#dc2626"), "heading", ObjectId())
+    assert (element["font"], element["font_family"], element["font_weight"], element["text_style"], element["color"]) == (
+        48, "serif", 700, "title", "#dc2626")
+    for invalid in ({"font_family": []}, {"font_family": "fantasy"}, {"font_weight": True},
+                    {"font_weight": 900}, {"text_style": {}}, {"text_style": "giant"}):
+        with pytest.raises(Problem):
+            clean_element(text_object(**invalid), "heading", ObjectId())
 
 
 def test_shared_whiteboard_conflict_preserves_both_writers(app, database, users):
@@ -78,6 +92,45 @@ def test_multipage_pdf_upload_and_cross_lesson_asset_protection(app, database, u
     assert json_post(client, endpoint(other), {"revision": 0, "changes": [{"id": "stolen", "element": imported}]}).status_code == 400
     assert client.get(endpoint(other, "assets/" + assets[0]["id"])).status_code == 404
     assert sign_in(app, users["other_parent"]).get(endpoint(lesson, "assets/" + assets[0]["id"])).status_code == 404
+
+
+def test_recent_homework_files_import_into_the_matching_lesson_only(app, database, users):
+    lesson = lesson_record(database, users, "student", now() - timedelta(minutes=1))
+    other = lesson_record(database, users, "sibling", now() - timedelta(minutes=1))
+    assignment = {"_id": ObjectId(), "title": "Latest worksheet", "tutor_id": users["tutor"]["_id"],
+                  "student_id": users["student"]["_id"], "created_at": now()}
+    database.homework.insert_one(assignment)
+    image = BytesIO()
+    Image.new("RGB", (40, 30), "red").save(image, "JPEG")
+    pdf = BytesIO()
+    document = canvas.Canvas(pdf)
+    document.drawString(70, 700, "Homework page")
+    document.showPage()
+    document.save()
+    files = [
+        {"_id": ObjectId(), "homework_id": assignment["_id"], "filename": "working.jpg",
+         "kind": "submission", "mimetype": "image/jpeg", "data": image.getvalue()},
+        {"_id": ObjectId(), "homework_id": assignment["_id"], "filename": "worksheet.pdf",
+         "kind": "assignment", "mimetype": "application/pdf", "data": pdf.getvalue()},
+        {"_id": ObjectId(), "homework_id": assignment["_id"], "filename": "notes.docx",
+         "kind": "marked", "mimetype": "application/vnd.openxmlformats-officedocument.wordprocessingml.document", "data": b"word"},
+    ]
+    database.homework_photos.insert_many(files)
+    tutor = sign_in(app, users["tutor"])
+    listing = tutor.get(endpoint(lesson, "homework"))
+    assert listing.status_code == 200
+    assert listing.json["assignments"][0]["title"] == "Latest worksheet"
+    assert {row["filename"]: row["supported"] for row in listing.json["assignments"][0]["files"]} == {
+        "working.jpg": True, "worksheet.pdf": True, "notes.docx": False}
+    for source in files[:2]:
+        result = tutor.post(endpoint(lesson, f"homework/{source['_id']}"), headers={"X-CSRFToken": csrf(tutor)})
+        assert result.status_code == 201
+        asset = result.json["assets"][0]
+        assert tutor.get(endpoint(lesson, f"assets/{asset['id']}")).mimetype == "image/jpeg"
+    assert database.whiteboard_assets.count_documents({"lesson_id": lesson["_id"]}) == 2
+    assert tutor.post(endpoint(lesson, f"homework/{files[2]['_id']}"), headers={"X-CSRFToken": csrf(tutor)}).status_code == 400
+    assert tutor.post(endpoint(other, f"homework/{files[0]['_id']}"), headers={"X-CSRFToken": csrf(tutor)}).status_code == 404
+    assert sign_in(app, users["other_parent"]).get(endpoint(lesson, "homework")).status_code == 404
 
 
 def test_whiteboard_validates_mutations_and_pdf_input(app, database, users):
@@ -250,12 +303,13 @@ def test_whiteboard_closed_before_lesson_on_all_routes(app, database, users, rol
     lesson = lesson_record(database, users, "student", now() + timedelta(hours=1))
     client = sign_in(app, users[role])
     base = f"/lessons/{lesson['_id']}/whiteboard"
-    for suffix in ["", "/state", "/live", "/assets/000000000000000000000001"]:
+    for suffix in ["", "/state", "/live", "/homework", "/assets/000000000000000000000001"]:
         response = client.get(base + suffix)
         assert response.status_code == 403
         assert b"opens when the lesson starts" in response.data
     for suffix, payload in [("/state", {"revision": 0, "changes": []}), ("/live", live_payload())]:
         assert json_post(client, base + suffix, payload).status_code == 403
+    assert client.post(base + "/homework/000000000000000000000001", headers={"X-CSRFToken": csrf(client)}).status_code == 403
     assert client.post(base + "/assets", data={"csrf_token": csrf(client)}).status_code == 403
     assert database.whiteboards.count_documents({"_id": lesson['_id']}) == 0
     tutor = sign_in(app, users['tutor'])

@@ -9,6 +9,7 @@
   const objects = new Map(), pending = new Map(), images = new Map(), remote = new Map(), committing = new Map();
   const selection = new Set(), undo = [], redo = [];
   const cursors = new Map(), cursorLayer = $('[data-board-cursors]');
+  let cursorFrame = 0, lastCursorPaint = 0;
   const clientId = crypto.randomUUID(), clone = v => v ? structuredClone(v) : null, uid = () => crypto.randomUUID();
   const ordered = () => [...objects.values()].sort((a, b) => (a.z || 0) - (b.z || 0));
   const actionButton = name => $(`[data-board-action="${name}"]`);
@@ -18,6 +19,9 @@
   let liveSequence = 0, liveBusy = false, lastLive = '', lastHeartbeat = 0, lastLiveReceived = 0, leaving = false;
   let pointer = null, lastElements = '';
   const presetColors = ['#243d35', '#111827', '#64748b', '#dc2626', '#ea580c', '#ca8a04', '#16a34a', '#2563eb', '#7c3aed', '#db2777', '#ffffff'];
+  const textPresets = {title: {size: 48, weight: 700}, subtitle: {size: 32, weight: 600}, body: {size: 24, weight: 400}, caption: {size: 16, weight: 400}};
+  const fontFamilies = {sans: 'system-ui, sans-serif', serif: 'Georgia, serif', mono: 'ui-monospace, SFMono-Regular, Consolas, monospace'};
+  const fontString = e => `${e.font_weight || 400} ${e.font || 24}px ${fontFamilies[e.font_family] || fontFamilies.sans}`;
   let personalColors = [];
   const paletteKey = `lesson-desk-colours:${root.dataset.user}`;
   try { personalColors = JSON.parse(localStorage.getItem(paletteKey) || '[]').filter(c => /^#[0-9a-f]{6}$/i.test(c)).slice(0, 16); } catch { /* Storage can be disabled. */ }
@@ -136,8 +140,7 @@
       if (data.revision > revision) { await poll(); if(data.revision>revision)return; }
       lastLiveReceived = Date.now(); remote.clear();
       for (const preview of data.previews) for (const element of preview.elements) remote.set(element.id, element);
-      cursors.clear();
-      for (const cursor of data.cursors || []) cursors.set(`${cursor.user_id}:${cursor.client_id}`, cursor);
+      updateCursors(data.cursors || []);
       const viewers = data.viewers.map(v => `${v.name}${v.id === root.dataset.user ? ' (you)' : ''}`);
       $('[data-board-presence]').textContent = viewers.length ? `Viewing: ${viewers.join(', ')}` : 'Viewing: you';
       draw();
@@ -245,7 +248,7 @@
   function wrapped(c, e, measure=false) {
     if(!measure){c.beginPath();c.rect(0,0,e.w,e.h);c.clip();}
     const font=e.font||24,pad=e.type==='note'?15:3,max=e.w-pad*2,lineHeight=font*1.35;
-    c.fillStyle=e.color;c.font=`${font}px system-ui, sans-serif`;c.textAlign='left';c.textBaseline='top';
+    c.fillStyle=e.color;c.font=fontString(e);c.textAlign='left';c.textBaseline='top';
     let x=pad,y=pad,rowHeight=lineHeight,spacing='';
     const newline=()=>{y+=rowHeight;x=pad;rowHeight=lineHeight;spacing='';};
     for(const token of mathTokens(e.text)) {
@@ -302,8 +305,33 @@
     if (e.type === 'path') { const xs=e.points.map(p=>p[0]), ys=e.points.map(p=>p[1]), x=Math.min(...xs), y=Math.min(...ys); return {x:e.x+x,y:e.y+y,w:Math.max(1,Math.max(...xs)-x),h:Math.max(1,Math.max(...ys)-y)}; }
     return {x:e.x, y:e.y, w:e.w, h:e.h};
   }
+  function updateCursors(rows) {
+    const receivedAt = performance.now(), active = new Set();
+    for (const cursor of rows) {
+      const id = `${cursor.user_id}:${cursor.client_id}`;
+      active.add(id);
+      const previous = cursors.get(id);
+      if (!previous) {
+        cursors.set(id, {...cursor, targetX: cursor.x, targetY: cursor.y,
+          displayX: cursor.x, displayY: cursor.y, velocityX: 0, velocityY: 0, receivedAt});
+        continue;
+      }
+      const elapsed = Math.max(16, receivedAt - previous.receivedAt);
+      const dx = cursor.x - previous.targetX, dy = cursor.y - previous.targetY;
+      const maxDistance = elapsed * 3 / zoom;
+      const scale = Math.min(1, maxDistance / Math.max(1, Math.hypot(dx, dy)));
+      previous.velocityX = previous.velocityX * .35 + dx * scale / elapsed * .65;
+      previous.velocityY = previous.velocityY * .35 + dy * scale / elapsed * .65;
+      Object.assign(previous, cursor, {targetX: cursor.x, targetY: cursor.y, receivedAt});
+    }
+    for (const id of cursors.keys()) if (!active.has(id)) cursors.delete(id);
+    drawCursors();
+  }
   function drawCursors() {
+    const now = performance.now(), elapsed = Math.min(50, lastCursorPaint ? now - lastCursorPaint : 16);
+    lastCursorPaint = now;
     const active = new Set();
+    let moving = false;
     for (const [id, cursor] of cursors) {
       active.add(id);
       let node = [...cursorLayer.children].find(item => item.dataset.cursorId === id);
@@ -315,11 +343,20 @@
         node.style.setProperty('--cursor-color', colors[hash%colors.length]); cursorLayer.append(node);
       }
       node.querySelector('span').textContent = cursor.name;
-      const x=cursor.x*zoom+pan.x, y=cursor.y*zoom+pan.y;
+      const age = now - cursor.receivedAt;
+      const lead = Math.min(60, age) * Math.max(0, 1 - age / 180);
+      const predictedX = cursor.targetX + cursor.velocityX * lead;
+      const predictedY = cursor.targetY + cursor.velocityY * lead;
+      const blend = 1 - Math.exp(-elapsed / 70);
+      cursor.displayX += (predictedX - cursor.displayX) * blend;
+      cursor.displayY += (predictedY - cursor.displayY) * blend;
+      const x=cursor.displayX*zoom+pan.x, y=cursor.displayY*zoom+pan.y;
       node.style.transform=`translate(${x}px, ${y}px)`;
       node.hidden=x<0||y<0||x>width||y>height;
+      if (age < 220 || Math.hypot(predictedX-cursor.displayX, predictedY-cursor.displayY)*zoom > .25) moving = true;
     }
     for (const node of [...cursorLayer.children]) if (!active.has(node.dataset.cursorId)) node.remove();
+    if (moving && !cursorFrame) cursorFrame = requestAnimationFrame(() => { cursorFrame = 0; drawCursors(); });
   }
   function draw() {
     const ratio = window.devicePixelRatio || 1; ctx.setTransform(ratio,0,0,ratio,0,0); ctx.clearRect(0,0,width,height);
@@ -343,6 +380,21 @@
   }
   function resize() { const r=stage.getBoundingClientRect(); width=r.width; height=r.height; canvas.width=Math.round(width*(devicePixelRatio||1)); canvas.height=Math.round(height*(devicePixelRatio||1)); draw(); }
   function hit(p) { return ordered().reverse().find(e=>{const b=bounds(e), pad=8/zoom; return p.x>=b.x-pad && p.x<=b.x+b.w+pad && p.y>=b.y-pad && p.y<=b.y+b.h+pad;}); }
+  function hitStroke(p) {
+    return ordered().reverse().find(e=>{
+      if(e.type!=='path')return false;
+      const b=bounds(e), tolerance=e.width/2+8/zoom;
+      if(p.x<b.x-tolerance||p.x>b.x+b.w+tolerance||p.y<b.y-tolerance||p.y>b.y+b.h+tolerance)return false;
+      const x=p.x-e.x,y=p.y-e.y;
+      if(e.points.length===1)return Math.hypot(x-e.points[0][0],y-e.points[0][1])<=tolerance;
+      for(let i=1;i<e.points.length;i++){
+        const a=e.points[i-1],c=e.points[i],dx=c[0]-a[0],dy=c[1]-a[1];
+        const t=Math.max(0,Math.min(1,((x-a[0])*dx+(y-a[1])*dy)/(dx*dx+dy*dy||1)));
+        if(Math.hypot(x-a[0]-t*dx,y-a[1]-t*dy)<=tolerance)return true;
+      }
+      return false;
+    });
+  }
   function fit() {
     if (!objects.size) { zoom=1; pan={x:110,y:190}; draw(); return; }
     const all=ordered().map(bounds), x=Math.min(...all.map(b=>b.x)), y=Math.min(...all.map(b=>b.y)), right=Math.max(...all.map(b=>b.x+b.w)), bottom=Math.max(...all.map(b=>b.y+b.h));
@@ -367,8 +419,44 @@
     output.style.width=`${e.w}px`; output.style.height=`${e.h}px`;
     c.scale(ratio,ratio); wrapped(c,e);
   }
-  function textEditor(e) { finish(); editing=clone(e); dialog.returnValue='cancel'; $('[data-board-text-input]').value=e.text||''; $('[data-board-text-title]').textContent=e.type==='note'?'Sticky note':'Board text'; dialog.showModal(); $('[data-board-text-input]').focus(); updateMathPreview(); draw(); }
+  function updateTextStyle() { if (!editing) return; sizeText(editing); updateMathPreview(); draw(); }
+  function textEditor(e) {
+    finish(); editing=clone(e); dialog.returnValue='cancel';
+    $('[data-board-text-input]').value=e.text||'';
+    $('[data-board-text-title]').textContent=e.type==='note'?'Sticky note':'Board text';
+    $('[data-board-text-style]').value=e.text_style || ((e.font || 24) === 24 ? 'body' : 'custom');
+    $('[data-board-text-family]').value=e.font_family || 'sans';
+    $('[data-board-text-size]').value=e.font || 24;
+    $('[data-board-text-bold]').checked=(e.font_weight || 400) >= 600;
+    $('[data-board-text-color]').value=e.color;
+    dialog.showModal(); $('[data-board-text-input]').focus(); updateMathPreview(); draw();
+  }
   $('[data-board-text-input]').addEventListener('input',event=>{ if (editing) { editing.text=event.target.value; sizeText(editing); updateMathPreview(); draw(); } });
+  $('[data-board-text-style]').addEventListener('change',event=>{
+    if (!editing) return;
+    if (event.target.value === 'custom') { editing.text_style='custom'; updateTextStyle(); return; }
+    const preset=textPresets[event.target.value];
+    editing.text_style=event.target.value; editing.font=preset.size; editing.font_weight=preset.weight;
+    $('[data-board-text-size]').value=preset.size; $('[data-board-text-bold]').checked=preset.weight>=600;
+    updateTextStyle();
+  });
+  $('[data-board-text-family]').addEventListener('change',event=>{if(editing){editing.font_family=event.target.value;updateTextStyle();}});
+  $('[data-board-text-size]').addEventListener('change',event=>{
+    if (!editing) return;
+    editing.font=Math.max(12,Math.min(120,Number(event.target.value)||24));
+    event.target.value=editing.font;
+    editing.text_style='custom';$('[data-board-text-style]').value='custom';updateTextStyle();
+  });
+  $('[data-board-text-bold]').addEventListener('change',event=>{
+    if(editing){editing.font_weight=event.target.checked?700:400;editing.text_style='custom';$('[data-board-text-style]').value='custom';updateTextStyle();}
+  });
+  $('[data-board-text-color]').addEventListener('input',event=>{if(editing){editing.color=event.target.value;updateTextStyle();}});
+  for(const color of presetColors){
+    const button=document.createElement('button');button.type='button';button.style.backgroundColor=color;
+    button.title=color;button.setAttribute('aria-label',`Text colour ${color}`);
+    button.addEventListener('click',()=>{if(editing){editing.color=color;$('[data-board-text-color]').value=color;updateTextStyle();}});
+    $('[data-board-text-swatches]').append(button);
+  }
   $('[data-board-text-cancel]').addEventListener('click',()=>dialog.close('cancel'));
   dialog.addEventListener('close',async()=>{
     const saved=editing,save=dialog.returnValue==='save';editing=null;
@@ -383,7 +471,7 @@
     const p=position(event); event.preventDefault(); canvas.focus(); canvas.setPointerCapture(event.pointerId); settingsOpen(false);
     $$('details[open]').forEach(e=>{e.open=false;});
     if (space || event.button===1) { gesture={kind:'pan',screen:{x:event.clientX,y:event.clientY},pan:{...pan}}; return; }
-    if (tool==='text' || tool==='note') { const e=base(tool,p,tool==='note'?240:320,tool==='note'?180:60); e.font=24; e.text=''; textEditor(e); return; }
+    if (tool==='text' || tool==='note') { const e=base(tool,p,tool==='note'?240:400,tool==='note'?180:60); e.font=24; e.font_family='sans'; e.font_weight=400; e.text_style='body'; e.text=''; textEditor(e); return; }
     if (tool==='select') {
       const current=selection.size===1 && objects.get([...selection][0]), b=current&&bounds(current);
       if (b && Math.hypot(p.x-b.x-b.w,p.y-b.y-b.h)<14/zoom) { gesture={kind:'resize',start:p,last:p,before:[clone(current)]}; return; }
@@ -393,7 +481,7 @@
       else { selection.clear(); gesture={kind:'marquee',start:p,box:{...p,w:0,h:0}}; }
       draw(); return;
     }
-    if (tool==='eraser') { const e=hit(p); if(e)apply([{id:e.id,element:null}]); gesture={kind:'erase'}; return; }
+    if (tool==='eraser') { const e=hitStroke(p); if(e)apply([{id:e.id,element:null}]); gesture={kind:'erase'}; return; }
     let kind=tool, shape=$('[data-board-shape]').value;
     if (tool==='shape') kind=['rect','square'].includes(shape)?'rect':['ellipse','circle'].includes(shape)?'ellipse':'polygon';
     draft=base(kind,p);
@@ -416,7 +504,7 @@
       if(e.type==='line'){e.dx*=nw/e.w;e.dy*=nh/e.h;e.x=b.x+(e.dx<0?nw:0);e.y=b.y+(e.dy<0?nh:0);}
       e.w=nw;e.h=nh;
       if(['text','note'].includes(e.type)) {
-        ctx.save();ctx.font=`${e.font||24}px system-ui, sans-serif`;
+        ctx.save();ctx.font=fontString(e);
         const words=mathTokens(e.text).flatMap(token=>token.text?.match(/[^\s]+/gu)||[]);
         e.w=Math.min(10000,Math.max(nw,...words.map(word=>ctx.measureText(word).width+(e.type==='note'?30:6))));
         ctx.restore();sizeText(e);e.h=Math.max(nh,e.h);
@@ -442,7 +530,7 @@
     const rect=canvas.getBoundingClientRect();pointer={x:event.clientX-rect.left,y:event.clientY-rect.top};
     if (!gesture) return; const p=position(event),g=gesture;
     if(g.kind==='pan'){pan={x:g.pan.x+event.clientX-g.screen.x,y:g.pan.y+event.clientY-g.screen.y};draw();return;}
-    if(g.kind==='erase'){const e=hit(p);if(e)apply([{id:e.id,element:null}]);return;}
+    if(g.kind==='erase'){const e=hitStroke(p);if(e)apply([{id:e.id,element:null}]);return;}
     updateGesture(p,event.shiftKey);
   });
   canvas.addEventListener('pointerleave',()=>{pointer=null;live();});
@@ -492,22 +580,67 @@
   $('[data-board-no-fill]').addEventListener('change',event=>{changeStyle('fill',event.target.checked?'transparent':$('[data-board-fill]').value);refreshPresets();});
   function addTemplate(kind) {if(!loaded)return;const p=center(),e=base('template',{x:p.x-300,y:p.y-220},600,440);e.template=kind;e.color='#243d35';apply([{id:e.id,element:e}]);choose('select');selection.add(e.id);draw();$('.board-templates').open=false;}
   $$('[data-board-template]').forEach(b=>b.addEventListener('click',()=>addTemplate(b.dataset.boardTemplate)));
+  function addAssetPages(assets, at, offset=0) {
+    const changes=[];let y=at.y;
+    for(const asset of assets){
+      const w=Math.min(640,asset.width),h=w*asset.height/asset.width;
+      const e=base('image',{x:at.x+offset,y},w,h);e.asset_id=asset.id;
+      changes.push({id:e.id,element:e});y+=h+35;
+    }
+    apply(changes);return changes;
+  }
   async function importFiles(files,at=center()) {
     if(!loaded||importing)return;importing=true;
     try {
-      let offset=0;
+      let offset=0,added=[];
       for(const file of files){
         if(file.size>8*1024*1024)throw new Error('Each PDF or image must be 8 MB or smaller.');
         setStatus(`Importing ${file.name}…`);const form=new FormData();form.append('file',file);
         const response=await fetch(root.dataset.assets,{method:'POST',headers:{'X-CSRFToken':root.dataset.token},body:form});if(!response.ok)throw new Error(await responseError(response));
-        const {assets}=await response.json(),changes=[];let y=at.y;
-        for(const asset of assets){const w=Math.min(640,asset.width),h=w*asset.height/asset.width,e=base('image',{x:at.x+offset,y},w,h);e.asset_id=asset.id;changes.push({id:e.id,element:e});y+=h+35;}
-        apply(changes);offset+=700;
+        const {assets}=await response.json();added.push(...addAssetPages(assets,at,offset));offset+=700;
       }
-      choose('select');fit();
+      choose('select',false);added.forEach(change=>selection.add(change.id));draw();
     }catch(error){setStatus(error.message,true);}finally{importing=false;$('[data-board-upload]').value='';}
   }
   $('[data-board-upload]').addEventListener('change',event=>importFiles([...event.target.files]));
+  const homeworkMenu=$('[data-board-homework]'), homeworkList=$('[data-board-homework-list]');
+  async function loadHomework() {
+    homeworkList.textContent='Loading homework files…';
+    try {
+      const response=await fetch(root.dataset.homework,{cache:'no-store'});
+      if(!response.ok)throw new Error(await responseError(response));
+      const {assignments}=await response.json();homeworkList.replaceChildren();
+      if(!assignments.some(item=>item.files.length)){homeworkList.textContent='No recent homework files yet.';return;}
+      for(const assignment of assignments){
+        if(!assignment.files.length)continue;
+        const group=document.createElement('section'),heading=document.createElement('h3');
+        heading.textContent=assignment.title;group.append(heading);
+        for(const file of assignment.files){
+          const row=document.createElement('div');row.className='board-homework-file';
+          const name=document.createElement('span');name.textContent=`${file.filename} · ${file.kind}`;row.append(name);
+          if(file.supported){
+            const button=document.createElement('button');button.type='button';button.textContent='Add';
+            button.setAttribute('aria-label',`Add ${file.filename} to whiteboard`);
+            button.addEventListener('click',async()=>{
+              if(importing||!loaded)return;importing=true;button.disabled=true;
+              try {
+                setStatus(`Adding ${file.filename}…`);
+                const response=await fetch(`${root.dataset.homework}/${encodeURIComponent(file.id)}`,{method:'POST',headers:{'X-CSRFToken':root.dataset.token}});
+                if(!response.ok)throw new Error(await responseError(response));
+                const {assets}=await response.json(),changes=addAssetPages(assets,center());
+                choose('select',false);changes.forEach(change=>selection.add(change.id));draw();homeworkMenu.open=false;
+              }catch(error){setStatus(error.message,true);}finally{button.disabled=false;importing=false;}
+            });row.append(button);
+          } else {
+            const note=document.createElement('small');note.textContent='Convert to PDF to add';row.append(note);
+          }
+          group.append(row);
+        }
+        homeworkList.append(group);
+      }
+    }catch(error){homeworkList.textContent=error.message;}
+  }
+  homeworkMenu.addEventListener('toggle',()=>{if(homeworkMenu.open)loadHomework();});
   stage.addEventListener('dragenter',event=>{if(event.dataTransfer.types.includes('Files')){event.preventDefault();dragDepth++;$('[data-board-drop]').hidden=false;}});
   stage.addEventListener('dragover',event=>{event.preventDefault();event.dataTransfer.dropEffect='copy';});
   stage.addEventListener('dragleave',()=>{if(--dragDepth<=0){dragDepth=0;$('[data-board-drop]').hidden=true;}});

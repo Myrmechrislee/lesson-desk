@@ -3,7 +3,7 @@
 .board-stage { position: absolute; inset: 0; overflow: hidden; background: #fbfcfa; }
 .board-stage canvas { width: 100%; height: 100%; display: block; touch-action: none; outline: none; }
 .board-cursors { position: absolute; inset: 0; overflow: hidden; pointer-events: none; z-index: 1; }
-.board-cursor { position: absolute; top: 0; left: 0; color: var(--cursor-color); pointer-events: none; }
+.board-cursor { position: absolute; top: 0; left: 0; color: var(--cursor-color); pointer-events: none; will-change: transform; }
 .board-cursor svg { width: 22px; height: 26px; fill: currentColor; stroke: #fff; stroke-width: 1.5; filter: drop-shadow(0 1px 2px #0003); }
 .board-cursor span { display: block; width: max-content; max-width: 180px; overflow: hidden; text-overflow: ellipsis; white-space: nowrap; margin: -3px 0 0 17px; padding: 3px 7px; border-radius: 5px; background: var(--cursor-color); color: #fff; font: 600 12px system-ui, sans-serif; }
 .whiteboard button, .whiteboard summary, .board-upload { cursor: pointer; }
@@ -19,16 +19,26 @@
 .board-status.error { color: #a53721; max-width: 300px; white-space: normal; }
 .board-presence { top: 72px; left: 16px; max-width: min(240px, 35vw); padding: .4rem .65rem; font-size: .7rem; color: #526958; }
 .board-presence::before { content: ''; display: inline-block; width: 7px; height: 7px; margin-right: 6px; background: #367251; border-radius: 50%; }
-.board-options { top: 94px; left: 50%; transform: translateX(-50%); display: flex; align-items: center; gap: .15rem; padding: .3rem; font-size: .75rem; max-width: calc(100% - 32px); }
+.board-options { top: 94px; left: 50%; transform: translateX(-50%); display: flex; flex-wrap: wrap; justify-content: center; align-items: center; gap: .15rem; padding: .3rem; font-size: .75rem; max-width: calc(100% - 32px); }
 .board-actions button, .board-options button, .board-options summary, .board-upload, .board-zoom button { border: 0; border-radius: 6px; padding: .55rem .6rem; background: transparent; color: var(--ink); font-weight: 600; font-size: .75rem; white-space: nowrap; }
 .board-actions button:hover, .board-options button:hover, .board-options summary:hover, .board-upload:hover, .board-zoom button:hover { background: #edf3ed; }
 .whiteboard button:disabled { opacity: .35; cursor: default; }
 .whiteboard button:focus-visible, .whiteboard summary:focus-visible, .board-upload:focus-within { outline: 2px solid #367251; outline-offset: 2px; }
-.board-templates, .board-help { position: relative; }
+.board-templates, .board-homework, .board-goals, .board-help { position: relative; }
 .board-options summary { list-style: none; }
-.board-templates > div, .board-help > div { position: absolute; top: calc(100% + 10px); right: 0; width: 245px; border-radius: 9px; background: white; padding: .5rem; box-shadow: 0 8px 30px #243d3525; border: 1px solid #dce5d8; }
+.board-templates > div, .board-homework > div, .board-goals > div, .board-help > div { position: absolute; top: calc(100% + 10px); right: 0; width: 245px; border-radius: 9px; background: white; padding: .5rem; box-shadow: 0 8px 30px #243d3525; border: 1px solid #dce5d8; }
 .board-templates button { display: block; width: 100%; text-align: left; padding: .7rem; }
 .board-templates small { display: block; margin-top: .2rem; color: #61765e; font-weight: 400; white-space: normal; }
+.board-homework > .board-homework-menu, .board-goals > .board-goals-menu { width: min(360px, calc(100vw - 32px)); max-height: min(480px, calc(100dvh - 200px)); overflow-y: auto; padding: .9rem; }
+.board-homework-menu > strong, .board-goals-menu > strong { font-size: .86rem; }
+.board-homework-menu .meta, .board-goals-menu .meta { white-space: normal; line-height: 1.4; margin: .45rem 0 .75rem; }
+.board-homework-menu h3 { margin: .8rem 0 .3rem; font-size: .8rem; }
+.board-homework-file { display: flex; justify-content: space-between; align-items: center; gap: .6rem; border-top: 1px solid #e5eae7; padding: .4rem 0; }
+.board-homework-file span { min-width: 0; overflow-wrap: anywhere; }
+.board-homework-file small { color: #8b6154; text-align: right; white-space: normal; }
+.board-options .board-homework-file button { border: 1px solid #cbdccf; background: #edf5ec; flex: none; }
+.board-options .goal-check { width: 26px; height: 26px; padding: 0; border: 1px solid #cbd5cf; border-radius: 5px; font-size: 17px; }
+.board-goals .course-timeline { max-height: none; }
 .board-help > div { width: 300px; padding: 1rem; line-height: 1.7; }
 .board-help p { margin-bottom: 0; }
 .board-upload input { position: absolute; width: 1px; height: 1px; min-height: 0; padding: 0; border: 0; overflow: hidden; clip-path: inset(50%); }
@@ -70,8 +80,16 @@
 .board-drop { z-index: 5; position: absolute; inset: 10px; border: 2px dashed #367251; border-radius: 10px; background: #eff8eeed; color: #235339; font-size: 1.6rem; display: flex; flex-direction: column; align-items: center; justify-content: center; pointer-events: none; }
 .board-drop[hidden] { display: none; }
 .board-drop small { font-size: .85rem; margin-top: .6rem; }
-.board-text-dialog { width: min(500px, 90vw); border: 1px solid #dce5d8; border-radius: 14px; padding: 1.5rem; }
+.board-text-dialog { width: min(580px, 90vw); max-height: 90dvh; overflow-y: auto; border: 1px solid #dce5d8; border-radius: 14px; padding: 1.5rem; }
 .board-text-dialog::backdrop { background: #122f2033; }
+.board-text-controls { display: grid; grid-template-columns: repeat(3, minmax(0, 1fr)); gap: .7rem; }
+.board-text-controls label { min-width: 0; font-size: .78rem; }
+.board-text-controls input, .board-text-controls select { width: 100%; min-width: 0; }
+.board-text-controls input[type="color"] { padding: 2px; width: 100%; height: 38px; cursor: pointer; }
+.board-text-controls .board-text-bold { display: flex; flex-direction: row; align-items: center; gap: .4rem; padding-top: 1.3rem; }
+.board-text-bold input { width: auto; min-height: 0; }
+.board-text-swatches { margin: 0; }
+.board-text-swatches button { width: 23px; height: 23px; padding: 0; border: 1px solid #243d3530; box-shadow: inset 0 0 0 2px #ffffffa0; border-radius: 50%; }
 .board-math-preview { border: 1px solid #dce5d8; border-radius: 8px; padding: .75rem; background: #fbfcfa; }
 .board-math-preview[hidden] { display: none; }
 .board-math-preview p { display: flex; justify-content: space-between; gap: .5rem; margin: 0 0 .6rem; font-size: .8rem; font-weight: 600; }

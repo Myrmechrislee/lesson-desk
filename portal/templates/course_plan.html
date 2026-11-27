@@ -47,7 +47,7 @@
     </section>
     {% endif %}
   </div>
-  <aside class="panel form-panel"><h2>Timeline</h2>{% set timeline_topic_id = topic._id %}{% include 'course_timeline.html' %}</aside>
+  <aside class="panel form-panel"><h2>Timeline</h2><p class="meta">Dates are targets. {% if is_tutor %}Mark goals when covered, even if lessons are ahead or behind schedule.{% else %}Completed goals reflect work covered in lessons.{% endif %}</p>{% set timeline_topic_id = topic._id %}{% include 'course_timeline.html' %}</aside>
 </div>
 {{ comment_panel('course', topic._id) }}
 {% if is_tutor %}

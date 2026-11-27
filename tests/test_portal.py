@@ -174,6 +174,47 @@ def test_production_origin_does_not_trust_local_aliases(app):
         assert client.get("/", base_url=origin).status_code == 400
 
 
+@pytest.mark.parametrize("app, expected_timeout", [
+    ({}, 30),
+    ({"APP_BASE_URL": "https://lessons.example.test"}, 10),
+    ({"AUTH0_HTTP_TIMEOUT": "45"}, 45),
+], indirect=["app"])
+def test_auth0_uses_configured_timeout_for_discovery_and_token_exchange(app, monkeypatch, expected_timeout):
+    discovery = app.config["AUTH0_ORIGIN"]
+    calls = []
+
+    def endpoint(session, method, url, **kwargs):
+        calls.append((method, url, kwargs.get("timeout")))
+        response = requests.Response()
+        if url.endswith("/.well-known/openid-configuration"):
+            response.status_code = 200
+            payload = {
+                "issuer": discovery + "/", "authorization_endpoint": discovery + "/authorize",
+                "token_endpoint": discovery + "/oauth/token",
+            }
+        else:
+            assert url == discovery + "/oauth/token"
+            response.status_code = 400
+            payload = {"error": "invalid_grant"}
+        response._content = json.dumps(payload).encode()
+        return response
+
+    monkeypatch.setattr(requests.Session, "request", endpoint)
+    client = app.test_client()
+    origin = app.config["APP_BASE_URL"]
+    response = client.get("/login", base_url=origin)
+    assert response.status_code == 302
+    query = parse_qs(urlsplit(response.location).query)
+    response = client.get("/auth/callback", base_url=origin, query_string={
+        "code": "invalid-test-code", "state": query["state"][0],
+    })
+    assert response.status_code == 401
+    assert calls == [
+        ("GET", discovery + "/.well-known/openid-configuration", expected_timeout),
+        ("POST", discovery + "/oauth/token", expected_timeout),
+    ]
+
+
 def test_auth0_login_checks_pkce_state_nonce_and_subject(app, users, monkeypatch):
     key = RSAKey.generate_key(2048, parameters={"kid": "test-key"})
     discovery = "https://unit-test.auth0.com"
@@ -184,6 +225,7 @@ def test_auth0_login_checks_pkce_state_nonce_and_subject(app, users, monkeypatch
     exchanged = []
 
     def endpoint(session, method, url, **kwargs):
+        assert kwargs["timeout"] == 30
         if url.endswith("/.well-known/openid-configuration"):
             payload = {
                 "issuer": discovery + "/", "authorization_endpoint": discovery + "/authorize",

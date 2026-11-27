@@ -2,6 +2,10 @@
 .whiteboard { --ink: #243d35; position: fixed; inset: 0; color: var(--ink); }
 .board-stage { position: absolute; inset: 0; overflow: hidden; background: #fbfcfa; }
 .board-stage canvas { width: 100%; height: 100%; display: block; touch-action: none; outline: none; }
+.board-cursors { position: absolute; inset: 0; overflow: hidden; pointer-events: none; z-index: 1; }
+.board-cursor { position: absolute; top: 0; left: 0; color: var(--cursor-color); pointer-events: none; }
+.board-cursor svg { width: 22px; height: 26px; fill: currentColor; stroke: #fff; stroke-width: 1.5; filter: drop-shadow(0 1px 2px #0003); }
+.board-cursor span { display: block; width: max-content; max-width: 180px; overflow: hidden; text-overflow: ellipsis; white-space: nowrap; margin: -3px 0 0 17px; padding: 3px 7px; border-radius: 5px; background: var(--cursor-color); color: #fff; font: 600 12px system-ui, sans-serif; }
 .whiteboard button, .whiteboard summary, .board-upload { cursor: pointer; }
 .board-return, .board-heading, .board-actions, .board-presence, .board-options, .board-tools, .board-zoom, .board-settings { position: absolute; z-index: 2; background: #fffffff5; border: 1px solid #dce5d8; box-shadow: 0 3px 16px #253a3210; border-radius: 12px; }
 .board-return { top: 16px; left: 16px; padding: .7rem 1rem; }
@@ -92,3 +96,9 @@
   .board-templates > div { right: -75px; } .board-empty { font-size: 1rem; }
 }
 @media(prefers-reduced-motion: reduce) { .board-settings { transition: none; } }
+@media (max-width: 767px), (max-height: 500px) and (pointer: coarse) {
+  .board-page { overflow: auto; }
+  .whiteboard { display: none; }
+  .board-mobile-message { display: flex; flex-direction: column; align-items: flex-start; gap: 1rem; max-width: 480px; margin: 10dvh auto; padding: 1.5rem; }
+  .board-mobile-message p { margin: 0; }
+}

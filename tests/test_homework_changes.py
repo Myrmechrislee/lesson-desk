@@ -1,9 +1,10 @@
 from io import BytesIO
+from datetime import datetime, timedelta, timezone
 from zipfile import ZipFile
 
 from PIL import Image
 
-from test_portal import app, database, users, sign_in, post
+from test_portal import app, database, users, sign_in, post, lesson_record
 
 
 def pdf(name="work.pdf"):
@@ -13,6 +14,52 @@ def pdf(name="work.pdf"):
 def assign(tutor, student_id, **overrides):
     return post(tutor, "/homework/new", student_id=str(student_id), title="Homework review",
                 instructions="Complete the attached questions", **overrides)
+
+
+def test_homework_defaults_before_next_scheduled_lesson_in_account_timezone(app, database, users, monkeypatch):
+    fixed = datetime(2030, 1, 14, 10, tzinfo=timezone.utc)
+    monkeypatch.setattr('portal.homework.now', lambda: fixed)
+    next_start = datetime(2030, 1, 16, 16, 30, tzinfo=timezone.utc)  # Jan 17 in Shanghai.
+    lesson_record(database, users, 'student', fixed-timedelta(days=1))
+    lesson_record(database, users, 'student', fixed+timedelta(hours=1), status='cancelled')
+    lesson_record(database, users, 'student', fixed+timedelta(hours=2), status='completed')
+    lesson_record(database, users, 'student', fixed+timedelta(hours=3), tutor_id=users['other_tutor']['_id'])
+    lesson_record(database, users, 'sibling', fixed+timedelta(days=1))
+    lesson_record(database, users, 'student', next_start+timedelta(days=7))
+    lesson_record(database, users, 'student', next_start)
+    tutor = sign_in(app, users['tutor'])
+    page = tutor.get('/homework/new')
+    assert page.status_code == 200
+    assert b'data-default-due="2030-01-16"' in page.data
+    assert b'value="yes" checked data-homework-include-due' in page.data
+    assert assign(tutor, users['student']['_id'], due_options='yes', include_due='yes').status_code == 303
+    assert database.homework.find_one({'student_id': users['student']['_id']})['due_on'] == '2030-01-16'
+
+
+def test_homework_due_date_can_be_changed_or_disabled_and_handles_no_next_lesson(app, database, users, monkeypatch):
+    fixed = datetime(2030, 1, 14, 10, tzinfo=timezone.utc)
+    monkeypatch.setattr('portal.homework.now', lambda: fixed)
+    lesson_record(database, users, 'student', fixed+timedelta(days=7))
+    tutor = sign_in(app, users['tutor'])
+    response = assign(tutor, users['student']['_id'], due_options='yes', include_due='yes', due='2030-01-18')
+    assert response.status_code == 303
+    assert database.homework.find_one({})['due_on'] == '2030-01-18'
+    database.homework.delete_many({})
+    # An unchecked checkbox suppresses both the default and a stale date value.
+    assert assign(tutor, users['student']['_id'], due_options='yes', due='invalid').status_code == 303
+    assert database.homework.find_one({})['due_on'] is None
+    database.homework.delete_many({})
+    assert assign(tutor, users['sibling']['_id'], due_options='yes', include_due='yes').status_code == 303
+    assert database.homework.find_one({})['due_on'] is None
+
+
+def test_homework_lesson_later_today_still_defaults_before_the_lesson(app, database, users, monkeypatch):
+    fixed = datetime(2030, 1, 14, 1, tzinfo=timezone.utc)
+    monkeypatch.setattr('portal.homework.now', lambda: fixed)
+    lesson_record(database, users, 'student', fixed+timedelta(hours=2))
+    tutor = sign_in(app, users['tutor'])
+    assert assign(tutor, users['student']['_id'], due_options='yes', include_due='yes').status_code == 303
+    assert database.homework.find_one({})['due_on'] == '2030-01-13'
 
 
 def test_family_homework_documents_completion_and_marking(app, database, users):

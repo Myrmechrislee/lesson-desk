@@ -39,5 +39,10 @@
 .call-network { max-width: 340px; margin: 0; box-shadow: 0 3px 13px #193e291a; }
 .call-connection { margin: 0; max-width: 340px; background: #fffcf5; color: #435f51; border-radius: 8px; padding: 5px 9px; font-size: 12px; }
 .board-call [hidden] { display: none !important; }
+.call-room .call-dock { position: static; width: 100%; justify-items: center; gap: 1rem; }
+.call-room .call-videos { width: 100%; grid-template-columns: repeat(auto-fit, minmax(140px, 1fr)); max-height: 60dvh; }
+.call-room .call-tile { width: 100%; height: auto; aspect-ratio: 4 / 3; }
+.call-room .call-network, .call-room .call-connection { max-width: 100%; }
+.call-enable-audio { box-shadow: 0 3px 16px #193e2933; }
 @media(max-width: 600px) { .call-dock { right: 10px; bottom: 130px; width: calc(100vw - 20px); } .call-videos { grid-template-columns: repeat(2, 126px); max-height: 38vh; } .call-tile { width: 126px; height: 90px; } .call-dialog { padding: 16px; } }
 @media(prefers-reduced-motion: reduce) { .call-tile.is-speaking .call-audio-avatar svg { animation: none; background: #83d3a155; } }

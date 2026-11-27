@@ -6,17 +6,17 @@ import hmac
 import json
 
 from bson import ObjectId
-from flask import Blueprint, abort, current_app, g, redirect, request, url_for
+from flask import Blueprint, abort, current_app, g, redirect, render_template, request, url_for
 
 from .core import Problem, db, now, object_id, requires
-from .lessons import get_lesson
 
 bp = Blueprint('calls', __name__)
 PRESENCE_SECONDS = 35
 
 
 def call_lesson(lesson_id):
-    lesson = get_lesson(lesson_id)
+    from .whiteboard import accessible_lesson
+    lesson = accessible_lesson(lesson_id)
     if lesson['status'] in {'cancelled', 'cancelled_late'}:
         raise Problem('This lesson has been cancelled.', 409)
     return lesson
@@ -48,7 +48,9 @@ def ice_servers():
 @bp.get('/lessons/<lesson_id>/call')
 @requires('tutor', 'parent', 'student')
 def room(lesson_id):
-    call_lesson(lesson_id)
+    lesson = call_lesson(lesson_id)
+    if request.args.get('mobile') == '1':
+        return render_template('call_room.html', lesson=lesson, call_enabled=True, call_ice_servers=ice_servers())
     return redirect(url_for('whiteboard.board', lesson_id=lesson_id, call=1))
 
 

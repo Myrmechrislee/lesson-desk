@@ -6,12 +6,13 @@
 {{ header('Assign homework') }}
 <section class="panel form-panel narrow">
 {% if enrollments %}
-  <form method="post" class="form-stack" enctype="multipart/form-data">
+  <form method="post" class="form-stack" enctype="multipart/form-data" data-homework-form>
     {{ csrf() }}
+    <input type="hidden" name="due_options" value="yes">
     <label>Student
       <select name="student_id" required>
         <option value="">Choose a student</option>
-        {% for row in enrollments %}<option value="{{ row.student_id }}">{{ names[row.student_id].name }}</option>{% endfor %}
+        {% for row in enrollments %}<option value="{{ row.student_id }}" data-default-due="{{ due_dates.get(row.student_id|string) or '' }}">{{ names[row.student_id].name }}</option>{% endfor %}
       </select>
     </label>
     <label>Title<input name="title" maxlength="100" required></label>
@@ -20,7 +21,9 @@
       <input type="file" name="files" accept="{{ file_accept }}" multiple>
       <small>Up to five files, 8 MB each. Photos, PDF, Word (.doc or .docx), or UTF-8 text.</small>
     </label>
-    <label>Due date <span class="meta">(optional)</span><input name="due" type="date"></label>
+    <label class="check"><input type="checkbox" name="include_due" value="yes" checked data-homework-include-due> Include a due date</label>
+    <label data-homework-due-field>Due date<input name="due" type="date" aria-describedby="homework-due-help"></label>
+    <small id="homework-due-help" data-homework-due-help>Choose a student to set the due date to the day before their next lesson. You can change it.</small>
     <div class="form-actions"><button class="button primary">Assign homework</button></div>
   </form>
 {% else %}

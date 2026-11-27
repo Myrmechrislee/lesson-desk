@@ -1,4 +1,5 @@
 from io import BytesIO
+from datetime import timedelta
 import json
 from time import monotonic, sleep
 
@@ -8,7 +9,7 @@ from flask import (
 )
 from pymongo.errors import PyMongoError
 
-from .core import Problem, atomic, date_field, db, lock_accounts, now, object_id, people, requires, text_field
+from .core import Problem, atomic, date_field, db, lock_accounts, now, object_id, people, requires, text_field, zone
 from .lessons import enrollment_for, tutor_students
 from .uploads import FILE_ACCEPT, selected_uploads
 
@@ -76,7 +77,22 @@ def index():
 @requires("tutor")
 def new():
     enrollments, names = tutor_students()
-    return render_template("homework_new.html", enrollments=enrollments, names=names, file_accept=FILE_ACCEPT)
+    due_dates = {str(row["student_id"]): next_homework_due(row["student_id"]) for row in enrollments}
+    return render_template("homework_new.html", enrollments=enrollments, names=names,
+                           due_dates=due_dates, file_accept=FILE_ACCEPT)
+
+
+def next_homework_due(student_id, transaction=None):
+    lesson = db().lessons.find_one({
+        "tutor_id": g.user["_id"], "student_id": student_id,
+        "status": "scheduled", "start_at": {"$gt": now()},
+    }, {"start_at": 1}, sort=[("start_at", 1)], session=transaction)
+    if not lesson:
+        return None
+    # A date is due at the end of that day, so use the day before the lesson.
+    # A lesson later today still gets yesterday's date rather than a deadline
+    # after the lesson has started.
+    return (lesson["start_at"].astimezone(zone()).date() - timedelta(days=1)).isoformat()
 
 
 
@@ -103,7 +119,11 @@ def create():
     title = text_field(request.form, "title", "a homework title", limit=100, required=True)
     instructions = text_field(request.form, "instructions", "homework instructions", limit=4000, required=True)
     due = request.form.get("due", "")
-    due_on = date_field(due).isoformat() if due else None
+    include_due = request.form.get("include_due", "yes") == "yes"
+    # The hidden marker distinguishes an unchecked checkbox from older forms.
+    if request.form.get("due_options") == "yes":
+        include_due = request.form.get("include_due") == "yes"
+    due_on = date_field(due).isoformat() if due and include_due else None
     contents = selected_uploads("files", required=False)
 
     def assign(transaction):
@@ -111,7 +131,9 @@ def create():
         enrollment_for(tutor_id, student_id, transaction)
         assignment = {
             "tutor_id": tutor_id, "student_id": student_id, "title": title,
-            "instructions": instructions, "due_on": due_on, "created_at": now(),
+            "instructions": instructions,
+            "due_on": (due_on or next_homework_due(student_id, transaction)) if include_due else None,
+            "created_at": now(),
         }
         assignment["_id"] = db().homework.insert_one(assignment, session=transaction).inserted_id
         save_attachments(assignment, contents, "assignment", transaction)

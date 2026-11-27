@@ -6,10 +6,10 @@
   {% if selected_student %}<input type="hidden" name="student_id" value="{{ selected_student }}">{% endif %}
 {% endmacro %}
 {% macro calendar(kind, rows, help_id) %}
-  <div class="compact-calendar" id="{{ 'temporary-calendar' if kind == 'exception' else 'weekly-calendar' }}">
+  <div class="compact-calendar" id="{{ 'temporary-calendar' if kind == 'exception' else 'weekly-calendar' }}" data-availability-clock="{{ kind }}">
     <table class="availability-calendar" aria-describedby="{{ help_id }}">
       <caption class="sr-only">{{ 'Your repeating weekly availability' if kind == 'weekly' else 'Your temporary availability for the week of ' ~ calendar_week }}</caption>
-      <thead><tr><th scope="col">Time</th>{% for day in calendar_days %}<th scope="col">{{ day.strftime('%a') }}{% if kind == 'exception' %}<small>{{ day.strftime('%d %b') }}</small>{% endif %}</th>{% endfor %}</tr></thead>
+      <thead><tr><th scope="col">Time</th>{% for day in calendar_days %}<th scope="col" data-calendar-date="{{ day.isoformat() }}" data-calendar-weekday="{{ loop.index0 }}">{{ day.strftime('%a') }}{% if kind == 'exception' %}<small>{{ day.strftime('%d %b') }}</small>{% endif %}</th>{% endfor %}</tr></thead>
       <tbody>
         {% for row in rows %}
           <tr class="{{ 'calendar-major-hour' if row.show_label else '' }}" data-calendar-hour="{{ row.clock }}">
@@ -24,11 +24,13 @@
         {% endfor %}
       </tbody>
     </table>
+    <div class="calendar-now" data-calendar-now hidden aria-hidden="true"><span data-calendar-now-label></span></div>
   </div>
 {% endmacro %}
 {% block title %}Availability · Lesson Desk{% endblock %}
 {% block content %}
 {{ header('Availability', zone_name) }}
+<p class="availability-current-time">Current time <time data-availability-current-time></time> <span class="meta">· {{ zone_name }}</span></p>
 <p class="meta">Set the times you can attend lessons. Preferred hours are available times you would choose first; other available hours can still be booked.</p>
 {% if g.user.role == 'admin' %}
   <form method="get" class="date-check">

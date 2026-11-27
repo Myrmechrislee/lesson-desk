@@ -8,8 +8,10 @@
 {% set is_tutor = role == 'tutor' %}
 {% call header(lesson.title, names[lesson.student_id].name if is_tutor else names[lesson.tutor_id].name) %}
   {% if is_tutor or lesson.start_at <= current %}
-    <a class="button primary" href="{{ url_for('whiteboard.board', lesson_id=lesson._id) }}">Open whiteboard</a>
-  {% else %}<span class="meta">Whiteboard opens when the lesson starts.</span>{% endif %}
+    <a class="button primary desktop-only" href="{{ url_for('whiteboard.board', lesson_id=lesson._id) }}">Open whiteboard</a>
+    {% if lesson.status not in ['cancelled', 'cancelled_late'] %}<a class="button primary mobile-only" href="{{ url_for('calls.room', lesson_id=lesson._id, mobile=1) }}">Join call</a>{% endif %}
+    <span class="meta mobile-only">Whiteboard is available on a computer or tablet.</span>
+  {% else %}<span class="meta">The whiteboard and call open when the lesson starts.</span>{% endif %}
   {% if role in ['tutor', 'parent'] and lesson.status == 'scheduled' and lesson.start_at > current %}
     <a class="button secondary" href="{{ url_for('lessons.change', lesson_id=lesson._id) }}">Request change</a>
   {% endif %}

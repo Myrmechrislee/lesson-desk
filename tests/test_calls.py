@@ -148,3 +148,19 @@ def test_merged_call_obeys_whiteboard_open_time(app, database, users):
         response = sign_in(app, users[role]).get(path(lesson), follow_redirects=True)
         assert response.status_code == 403
         assert b'The whiteboard opens when the lesson starts.' in response.data
+
+
+def test_phone_call_room_is_authorized_and_independent_of_whiteboard(app, database, users):
+    lesson = lesson_record(database, users, 'student', now()-timedelta(minutes=1))
+    for role in ['tutor', 'parent', 'student']:
+        response = sign_in(app, users[role]).get(path(lesson)+'?mobile=1')
+        assert response.status_code == 200
+        assert b'data-call-dialog' in response.data
+        assert b'data-call-enable-audio' in response.data
+        assert b'data-board-canvas' not in response.data
+    assert sign_in(app, users['other_student']).get(path(lesson)+'?mobile=1').status_code == 404
+    future = lesson_record(database, users, 'student', now()+timedelta(hours=1))
+    student = sign_in(app, users['student'])
+    assert student.get(path(future)+'?mobile=1').status_code == 403
+    assert send(student, future, '/session', {'action': 'join'}).status_code == 403
+    assert student.get(path(future, '/signals?id=000000000000000000000001')).status_code == 403

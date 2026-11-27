@@ -146,7 +146,7 @@ def test_live_preview_expiry_heartbeat_and_multiple_tabs(app, database, users, m
     json_post(tutor, endpoint(lesson, "live"), live_payload(2))
     assert student.get(endpoint(lesson, "live")).json["previews"] == []  # Heartbeat cannot revive expired ink.
     timestamp += timedelta(seconds=31)
-    assert student.get(endpoint(lesson, "live")).json == {"revision": 0, "viewers": [], "previews": []}
+    assert student.get(endpoint(lesson, "live")).json == {"revision": 0, "viewers": [], "previews": [], "cursors": []}
 
 
 def test_live_revision_is_read_after_preview_changes(app, database, users, monkeypatch):
@@ -172,7 +172,7 @@ def test_live_revision_is_read_after_preview_changes(app, database, users, monke
 
     monkeypatch.setattr(Collection, "find", find)
     response = client.get(endpoint(lesson, "live"))
-    assert response.json == {"revision": 1, "viewers": [], "previews": []}
+    assert response.json == {"revision": 1, "viewers": [], "previews": [], "cursors": []}
 
 
 def test_live_sessions_are_lesson_scoped_and_validate_input(app, database, users):
@@ -180,7 +180,7 @@ def test_live_sessions_are_lesson_scoped_and_validate_input(app, database, users
     other = lesson_record(database, users, "sibling", now() + timedelta(days=2))
     tutor = sign_in(app, users["tutor"])
     json_post(tutor, endpoint(lesson, "live"), live_payload(elements=[text_object()]))
-    assert tutor.get(endpoint(other, "live")).json == {"revision": 0, "viewers": [], "previews": []}
+    assert tutor.get(endpoint(other, "live")).json == {"revision": 0, "viewers": [], "previews": [], "cursors": []}
     outsider = sign_in(app, users["other_tutor"])
     assert outsider.get(endpoint(lesson, "live")).status_code == 404
     assert json_post(outsider, endpoint(lesson, "live"), live_payload()).status_code == 404
@@ -189,6 +189,37 @@ def test_live_sessions_are_lesson_scoped_and_validate_input(app, database, users
                     live_payload(elements={}), live_payload(elements=[text_object(color="red")]),
                     live_payload(elements=[text_object(), text_object()]), live_payload(leave="yes")]:
         assert json_post(tutor, endpoint(lesson, "live"), payload).status_code == 400
+
+
+def test_live_cursors_follow_tabs_expire_and_cannot_be_revived_by_old_updates(app, database, users, monkeypatch):
+    timestamp = now()
+    monkeypatch.setattr('portal.whiteboard.now', lambda: timestamp)
+    lesson = lesson_record(database, users, 'student', timestamp-timedelta(minutes=1))
+    tutor, student = (sign_in(app, users[role]) for role in ('tutor', 'student'))
+    update = {'client_id': 'tutor-tab', 'sequence': 1, 'cursor': {'x': -20.5, 'y': 350}}
+    assert json_post(tutor, endpoint(lesson, 'live'), update).status_code == 200
+    shared = student.get(endpoint(lesson, 'live')).json['cursors']
+    assert shared == [{'client_id': 'tutor-tab', 'user_id': str(users['tutor']['_id']),
+                       'name': 'Tutor', 'role': 'tutor', 'x': -20.5, 'y': 350}]
+    assert tutor.get(endpoint(lesson, 'live')+'?client_id=tutor-tab').json['cursors'] == []
+    assert len(tutor.get(endpoint(lesson, 'live')+'?client_id=other-tab').json['cursors']) == 1
+    json_post(tutor, endpoint(lesson, 'live'), {**update, 'sequence': 3, 'cursor': None})
+    json_post(tutor, endpoint(lesson, 'live'), {**update, 'sequence': 2})
+    assert student.get(endpoint(lesson, 'live')).json['cursors'] == []
+    json_post(tutor, endpoint(lesson, 'live'), {**update, 'sequence': 4})
+    timestamp += timedelta(seconds=9)
+    json_post(tutor, endpoint(lesson, 'live'), {'client_id': 'tutor-tab', 'sequence': 5})
+    assert student.get(endpoint(lesson, 'live')).json['cursors'] == []
+    json_post(tutor, endpoint(lesson, 'live'), {**update, 'sequence': 6})
+    json_post(tutor, endpoint(lesson, 'live'), {'client_id': 'tutor-tab', 'sequence': 7, 'leave': True})
+    assert student.get(endpoint(lesson, 'live')).json['cursors'] == []
+
+
+@pytest.mark.parametrize('cursor', [False, [], '10,20', {}, {'x': True, 'y': 0}, {'x': 100001, 'y': 0}, {'x': 0, 'y': None}])
+def test_live_cursor_validation(app, database, users, cursor):
+    lesson = lesson_record(database, users, 'student', now()-timedelta(minutes=1))
+    tutor = sign_in(app, users['tutor'])
+    assert json_post(tutor, endpoint(lesson, 'live'), {'client_id': 'tab', 'sequence': 1, 'cursor': cursor}).status_code == 400
 
 
 def test_shape_styles_and_blank_templates_round_trip(app, database, users):

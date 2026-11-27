@@ -7,6 +7,7 @@
 <section class="board-call" data-call data-session="{{ url_for('calls.session', lesson_id=lesson._id) }}" data-signals="{{ url_for('calls.signals', lesson_id=lesson._id) }}" data-token="{{ csrf_token() }}" data-ice="{{ call_ice_servers|tojson|forceescape }}" aria-label="Lesson call">
   <div class="call-dock">
     <p class="call-connection" data-call-summary role="status" hidden></p>
+    <button type="button" class="button primary call-enable-audio" data-call-enable-audio hidden>Enable audio</button>
     <div class="call-videos" data-call-videos aria-label="Call participants" hidden>
       <figure class="call-tile" data-call-self-tile><video autoplay muted playsinline data-call-self></video><div class="call-audio-avatar" aria-hidden="true"><svg viewBox="0 0 24 24"><rect x="9" y="3" width="6" height="12" rx="3"/><path d="M5 10v2a7 7 0 0 0 14 0v-2M12 19v3M8 22h8"/></svg></div><figcaption>You</figcaption></figure>
     </div>

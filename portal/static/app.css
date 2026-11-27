@@ -525,3 +525,60 @@ td small { margin-top: .12rem; }
 }
 
 .nav-badge { display: inline-flex; align-items: center; justify-content: center; min-width: 1.4rem; height: 1.4rem; margin-left: auto; padding: 0 .35rem; border-radius: 999px; background: #c14c35; color: white; font-size: .72rem; font-weight: 700; font-variant-numeric: tabular-nums; }
+
+.availability-current-time { display: flex; align-items: baseline; gap: .5rem; flex-wrap: wrap; color: var(--muted); }
+.availability-current-time time { color: var(--ink); font-weight: 700; font-variant-numeric: tabular-nums; }
+.compact-calendar { position: relative; }
+.availability-calendar thead th.is-today { color: var(--green); background: #d6e8d9; box-shadow: inset 0 -3px var(--green); }
+.calendar-now { position: absolute; z-index: 3; height: 2px; background: #bd4135; pointer-events: none; }
+.calendar-now::before { content: ''; position: absolute; top: -3px; left: -3px; width: 8px; height: 8px; border-radius: 50%; background: #bd4135; }
+.calendar-now span { position: absolute; bottom: 4px; right: 0; padding: 2px 4px; border-radius: 4px; color: #fff; background: #a82f24; white-space: nowrap; font-size: .7rem; font-weight: 650; font-variant-numeric: tabular-nums; }
+
+.mobile-header, .mobile-tabs, .mobile-menu, .mobile-only { display: none; }
+@media (max-width: 767px), (max-height: 500px) and (pointer: coarse) {
+  :root { font-size: 16px; font-family: -apple-system, BlinkMacSystemFont, system-ui, sans-serif; }
+  body { min-height: 100dvh; -webkit-tap-highlight-color: transparent; }
+  .desktop-only, .signed-in > .sidebar { display: none !important; }
+  .mobile-only { display: inline-flex; }
+  .mobile-header { display: flex; position: sticky; top: 0; z-index: 20; align-items: center; justify-content: space-between; gap: 1rem; padding: calc(.7rem + env(safe-area-inset-top)) max(1rem, env(safe-area-inset-right)) .7rem max(1rem, env(safe-area-inset-left)); color: #fff; background: var(--deep); }
+  .mobile-header .brand { font-size: 1.05rem; gap: .6rem; }
+  .mobile-header .brand-mark { width: 30px; height: 30px; border-radius: 9px; }
+  .mobile-profile { display: grid; place-items: center; width: 44px; height: 44px; border-radius: 50%; background: #d8e5cc; color: var(--deep); font-weight: 700; text-decoration: none; }
+  .mobile-tabs { display: grid; grid-template-columns: repeat(5, minmax(0, 1fr)); position: fixed; z-index: 30; inset: auto 0 0; padding: .35rem max(.35rem, env(safe-area-inset-right)) calc(.35rem + env(safe-area-inset-bottom)) max(.35rem, env(safe-area-inset-left)); background: #fffefaed; border-top: 1px solid var(--line); -webkit-backdrop-filter: blur(20px); backdrop-filter: blur(20px); }
+  .mobile-tabs > a, .mobile-tabs > button { position: relative; display: flex; flex-direction: column; align-items: center; justify-content: center; gap: .2rem; min-height: 54px; min-width: 0; padding: .3rem .1rem; border: 0; border-radius: 12px; color: var(--muted); background: transparent; text-decoration: none; font-size: .75rem; font-weight: 600; }
+  .mobile-tabs svg { width: 23px; height: 23px; fill: none; stroke: currentColor; stroke-width: 1.7; stroke-linecap: round; stroke-linejoin: round; }
+  .mobile-tabs [aria-current="page"], .mobile-tabs .is-current { background: var(--mist); color: var(--green); }
+  .mobile-tabs .nav-badge { position: absolute; top: 1px; left: 54%; font-size: .6rem; min-width: 1.1rem; height: 1.1rem; padding: 0 .2rem; }
+  .mobile-menu[open] { display: block; position: fixed; inset: auto 0 0; margin: 0; width: 100%; max-width: none; max-height: 85dvh; overflow-y: auto; overscroll-behavior: contain; padding: 1.25rem 1.1rem calc(1.25rem + env(safe-area-inset-bottom)); border: 0; border-radius: 24px 24px 0 0; background: var(--surface); color: var(--ink); }
+  .mobile-menu::backdrop { background: #102d2866; -webkit-backdrop-filter: blur(3px); backdrop-filter: blur(3px); }
+  .mobile-menu-heading { display: flex; justify-content: space-between; align-items: start; gap: 1rem; margin-bottom: 1rem; }
+  .mobile-menu-heading h2 { font-size: 1.25rem; }
+  .mobile-menu-heading p { color: var(--muted); margin: .25rem 0 0; font-size: .875rem; }
+  .mobile-menu nav { margin-bottom: 1rem; border: 1px solid var(--line); border-radius: 14px; overflow: hidden; }
+  .mobile-menu nav a { display: flex; align-items: center; min-height: 48px; gap: .5rem; padding: .75rem 1rem; border-bottom: 1px solid var(--line); text-decoration: none; }
+  .mobile-menu nav a:last-child { border-bottom: 0; }
+  .mobile-menu nav a[aria-current="page"] { background: var(--mist); font-weight: 700; }
+  .signed-in .workspace { padding: 1.4rem max(1rem, env(safe-area-inset-right)) calc(6rem + env(safe-area-inset-bottom)) max(1rem, env(safe-area-inset-left)); }
+  h1 { font-family: inherit; font-size: 2rem; font-weight: 750; letter-spacing: -.035em; line-height: 1.15; }
+  .page-head { align-items: start; flex-wrap: wrap; margin-bottom: 1.25rem; }
+  .page-actions { width: 100%; }
+  .panel { border-radius: 16px; }
+  .form-panel { padding: 1.15rem; }
+  .form-stack label { font-size: .9rem; }
+  input, select, textarea { font-size: 16px; }
+  input:not([type="checkbox"]):not([type="radio"]):not([type="range"]), select, .button { min-height: 44px; }
+  .button { display: inline-flex; align-items: center; justify-content: center; }
+  .back { min-height: 44px; margin-bottom: .5rem; }
+  .setup-banner { padding: 1rem; }
+  .setup-banner strong { font-size: .9rem; }
+  .setup-banner li { font-size: .875rem; }
+  .balanced-columns, .side-panels, .fields.two { grid-template-columns: minmax(0, 1fr); }
+  .availability-layout { grid-template-columns: minmax(0, 1fr); }
+  .availability-layout .calendar-editor { border-left: 0; border-top: 1px solid var(--line); padding: 1rem 0 0; }
+  .compact-calendar .availability-calendar th:first-child { width: 58px; }
+  .compact-calendar .availability-calendar thead th, .compact-calendar .availability-calendar tbody th { font-size: .75rem; }
+  .compact-calendar .calendar-cell, .calendar-select { height: 10px; }
+  .availability-layout .calendar-editor input, .availability-layout .calendar-editor select { min-height: 44px; }
+  .availability-layout .calendar-editor input[type="checkbox"] { min-height: 0; }
+  .calendar-now span { font-size: .65rem; }
+}

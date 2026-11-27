@@ -1,5 +1,55 @@
 "use strict";
 
+const homeworkForm = document.querySelector('[data-homework-form]');
+if (homeworkForm) {
+  const student = homeworkForm.elements.namedItem('student_id');
+  const includeDue = homeworkForm.querySelector('[data-homework-include-due]');
+  const due = homeworkForm.elements.namedItem('due');
+  const help = homeworkForm.querySelector('[data-homework-due-help]');
+  const toggleDue = () => {
+    due.disabled = !includeDue.checked;
+    homeworkForm.querySelector('[data-homework-due-field]').hidden = !includeDue.checked;
+    help.hidden = !includeDue.checked;
+  };
+  student.addEventListener('change', () => {
+    due.value = student.selectedOptions[0]?.dataset.defaultDue || '';
+    help.textContent = due.value ? 'Set to the day before this student’s next scheduled lesson. You can change it.' :
+      student.value ? 'No upcoming lesson is booked. Choose a date, or untick “Include a due date”.' :
+      'Choose a student to set the due date to the day before their next lesson. You can change it.';
+  });
+  includeDue.addEventListener('change', toggleDue);
+  toggleDue();
+}
+
+const availabilityClock = document.querySelector('[data-availability-current-time]');
+if (availabilityClock) {
+  const zone = document.body.dataset.timezone, twelveHour = document.body.dataset.timeFormat !== '24';
+  const dateFormat = new Intl.DateTimeFormat('en-CA', {timeZone: zone, year: 'numeric', month: '2-digit', day: '2-digit', hour: '2-digit', minute: '2-digit', hourCycle: 'h23'});
+  const clockFormat = new Intl.DateTimeFormat('en', {timeZone: zone, hour: 'numeric', minute: '2-digit', hour12: twelveHour});
+  const updateClock = () => {
+    const current = new Date(), parts = Object.fromEntries(dateFormat.formatToParts(current).map(part => [part.type, part.value]));
+    const date = `${parts.year}-${parts.month}-${parts.day}`, minute = Number(parts.hour)*60+Number(parts.minute);
+    const weekday = (new Date(`${date}T12:00:00Z`).getUTCDay()+6)%7;
+    availabilityClock.dateTime = current.toISOString(); availabilityClock.textContent = clockFormat.format(current);
+    for (const calendar of document.querySelectorAll('[data-availability-clock]')) {
+      const headings = [...calendar.querySelectorAll('[data-calendar-date]')];
+      const index = headings.findIndex(heading => calendar.dataset.availabilityClock === 'weekly' ? Number(heading.dataset.calendarWeekday) === weekday : heading.dataset.calendarDate === date);
+      headings.forEach((heading, i) => { heading.classList.toggle('is-today', i === index); if (i === index) heading.setAttribute('aria-current', 'date'); else heading.removeAttribute('aria-current'); });
+      const marker = calendar.querySelector('[data-calendar-now]'), rows = calendar.querySelectorAll('tbody tr');
+      marker.hidden = index < 0; if (index < 0) continue;
+      const row = rows[Math.floor(minute/30)], cell = row?.querySelectorAll('td')[index];
+      if (!cell) { marker.hidden = true; continue; }
+      const box = calendar.getBoundingClientRect(), area = cell.getBoundingClientRect();
+      marker.style.top = `${area.top-box.top-calendar.clientTop+(minute%30)/30*area.height}px`;
+      marker.style.left = `${area.left-box.left-calendar.clientLeft}px`; marker.style.width = `${area.width}px`;
+      marker.querySelector('[data-calendar-now-label]').textContent = clockFormat.format(current);
+    }
+  };
+  updateClock(); setInterval(updateClock, 15000);
+  new ResizeObserver(updateClock).observe(document.querySelector('[data-availability-clock]'));
+  document.addEventListener('visibilitychange', () => { if (!document.hidden) updateClock(); });
+}
+
 function connect(element, url, eventName, update) {
   if (!("EventSource" in window)) return;
   const label = element.querySelector("[data-live-label]");

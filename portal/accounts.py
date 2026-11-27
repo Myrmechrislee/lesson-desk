@@ -35,7 +35,10 @@ def configure_oidc(app):
         client_id=app.config["AUTH0_CLIENT_ID"],
         client_secret=app.config["AUTH0_CLIENT_SECRET"],
         server_metadata_url=app.config["AUTH0_ORIGIN"] + "/.well-known/openid-configuration",
-        client_kwargs={"scope": "openid profile email", "code_challenge_method": "S256", "default_timeout": 10},
+        client_kwargs={
+            "scope": "openid profile email", "code_challenge_method": "S256",
+            "default_timeout": app.config["AUTH0_HTTP_TIMEOUT"],
+        },
     )
 
 
@@ -76,13 +79,19 @@ def callback():
         token = current_app.extensions["auth0"].authorize_access_token(
             leeway=30, claims_options={"iss": {"value": config["AUTH0_ORIGIN"] + "/"}},
         )
-    except (OAuthError, JoseError, requests.RequestException, ValueError):
+    except requests.RequestException as error:
+        current_app.logger.warning("Auth0 callback request failed (%s).", type(error).__name__)
+        raise Problem("Auth0 sign-in is temporarily unavailable. Please try again.", 502) from None
+    except (OAuthError, JoseError, ValueError) as error:
+        # Exception messages can contain tokens or callback parameters.
+        current_app.logger.warning("Auth0 callback verification failed (%s).", type(error).__name__)
         raise Problem("Sign-in could not be verified. Start again from the sign-in page.", 401) from None
 
     identity = token.get("userinfo")
     audience = identity.get("aud") if identity else None
     client_id = config["AUTH0_CLIENT_ID"]
     if audience != client_id and not (isinstance(audience, list) and client_id in audience):
+        current_app.logger.warning("Auth0 callback verification failed (unexpected audience).")
         raise Problem("Sign-in could not be verified. Start again from the sign-in page.", 401)
     subject = identity.get("sub") if identity else None
     account = db().users.find_one({"auth0_sub": subject, "active": True}) if subject else None

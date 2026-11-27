@@ -1,0 +1,15 @@
+{% extends 'base.html' %}
+{% from 'ui.html' import back, header %}
+{% block title %}{{ lesson.title }} · Call{% endblock %}
+{% block extra_head %}
+  <link rel="stylesheet" href="{{ url_for('static', filename='call.css') }}">
+  <script defer src="{{ url_for('static', filename='call.js') }}"></script>
+{% endblock %}
+{% block content %}
+{{ back(url_for('lessons.detail', lesson_id=lesson._id), 'Lesson') }}
+{{ header(lesson.title, 'Lesson call') }}
+<div class="call-room panel form-panel">
+  <p>Join with your camera and microphone. Use headphones for clear sound.</p>
+  {% include 'call_panel.html' %}
+</div>
+{% endblock %}

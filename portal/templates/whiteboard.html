@@ -2,21 +2,29 @@
 <html lang="en">
 <head>
   <meta charset="utf-8">
-  <meta name="viewport" content="width=device-width, initial-scale=1">
+  <meta name="viewport" content="width=device-width, initial-scale=1, viewport-fit=cover">
   <link rel="icon" type="image/svg+xml" href="{{ url_for('static', filename='whiteboard-icon.svg') }}">
   <title>{{ lesson.title }} · Whiteboard</title>
   <link rel="stylesheet" href="{{ url_for('static', filename='app.css') }}">
   <link rel="stylesheet" href="{{ url_for('static', filename='whiteboard.css') }}">
   <link rel="stylesheet" href="{{ url_for('static', filename='call.css') }}">
+  <script defer src="{{ url_for('static', filename='mobile.js') }}"></script>
   <script defer src="{{ url_for('static', filename='call.js') }}"></script>
   <script defer src="{{ url_for('static', filename='whiteboard-math.js') }}"></script>
   <script defer src="{{ url_for('static', filename='vendor/mathjax-tex-svg.js') }}"></script>
   <script defer src="{{ url_for('static', filename='whiteboard.js') }}"></script>
 </head>
 <body class="board-page">
+<section class="board-mobile-message mobile-only">
+  <span class="brand-mark" aria-hidden="true"></span><h1>Use a larger screen for the whiteboard</h1>
+  <p>Open this lesson on a computer or tablet to draw and work together. You can still join the call on your phone.</p>
+  {% if call_enabled %}<a class="button primary" href="{{ url_for('calls.room', lesson_id=lesson._id, mobile=1) }}">Join call</a>{% endif %}
+  <a class="button secondary" href="{{ url_for('lessons.detail', lesson_id=lesson._id) }}">Back to lesson</a>
+</section>
 <main class="whiteboard" data-whiteboard data-endpoint="{{ url_for('whiteboard.state', lesson_id=lesson._id) }}" data-live="{{ url_for('whiteboard.live_state', lesson_id=lesson._id) }}" data-assets="{{ url_for('whiteboard.upload', lesson_id=lesson._id) }}" data-token="{{ csrf_token() }}" data-name="{{ lesson.title }}" data-student="{{ student_name }}" data-date="{{ lesson_date }}" data-user="{{ g.user._id }}">
   <div class="board-stage" data-board-stage>
     <canvas data-board-canvas tabindex="0" aria-label="Lesson whiteboard. Escape selects the select tool. Drag empty space to select an area; hold Space to pan. Use the toolbar to draw."></canvas>
+    <div class="board-cursors" data-board-cursors aria-hidden="true"></div>
     <div class="board-return"><a href="{{ url_for('lessons.detail', lesson_id=lesson._id) }}">← Lesson</a></div>
     <header class="board-heading"><h1>{{ lesson.title }}</h1><p>{{ lesson.start_at|stamp('date') }} <span>·</span> {{ student_name }}</p></header>
     <div class="board-actions"><span class="board-status" data-board-status role="status">Opening board…</span><button type="button" data-board-action="export">Download PNG</button><button type="button" data-board-action="fullscreen" aria-label="Toggle whiteboard fullscreen">⛶</button></div>
@@ -36,7 +44,7 @@
         <button type="button" data-board-template="venn"><strong>Venn diagram</strong><small>Two overlapping sets in a universal set</small></button>
       </div></details>
       <label class="board-upload">↑ PDF / image<input type="file" accept="application/pdf,image/jpeg,image/png,image/webp,image/heic,image/heif,.heic,.heif" multiple data-board-upload></label>
-      <details class="board-help"><summary aria-label="Keyboard shortcuts">?</summary><div><strong>Keyboard shortcuts</strong><p>Esc / V: select · Hold Space: pan<br>P: pen · E: eraser · T: text · N: note<br>L: line · R: rectangle · O: ellipse · S: shapes<br>Drag empty space: select an area<br>Shift: straight pen, square / circle, 45° lines<br>Ctrl/⌘ Z: undo · Shift Z: redo<br>Ctrl/⌘ C / V: copy / paste · D: duplicate<br>Delete: remove selection · + / −: zoom · F: fit</p></div></details>
+      <details class="board-help"><summary aria-label="Keyboard shortcuts">?</summary><div><strong>Keyboard shortcuts</strong><p>Esc / V: select · Hold Space: pan<br>P: pen · E: eraser · T: text · N: note<br>L: line · R: rectangle · O: ellipse · S: shapes<br>Drag empty space: select an area<br>Shift: straight pen, square / circle, 45° lines<br>Shift + resize image: keep proportions<br>Resize text: wrap at the same font size<br>Ctrl/⌘ Z: undo · Shift Z: redo<br>Ctrl/⌘ C / V: copy / paste · D: duplicate<br>Ctrl/⌘ V: paste a copied image<br>Delete: remove selection · + / −: zoom · F: fit</p></div></details>
     </div>
     <div class="board-settings" data-board-settings aria-label="Drawing settings" aria-hidden="true" inert>
       <div class="board-settings-title"><strong data-board-settings-title>Pen settings</strong><button type="button" data-board-settings-close aria-label="Close drawing settings">×</button></div>

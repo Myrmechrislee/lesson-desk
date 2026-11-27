@@ -168,11 +168,14 @@ def live_snapshot(lesson_id, client_id=None):
         "lesson_id": lesson_id, "seen_at": {"$gt": timestamp - timedelta(seconds=PRESENCE_SECONDS)},
         "left": False,
     })
-    viewers, previews = {}, []
+    viewers, previews, cursors = {}, [], []
     for row in rows:
         user_id = str(row["user_id"])
         viewers[user_id] = {"id": user_id, "name": row["name"], "role": row["role"]}
         own_client = row["user_id"] == g.user["_id"] and row["client_id"] == client_id
+        if not own_client and row.get("cursor") is not None and row.get("cursor_at", row["seen_at"]) > timestamp - timedelta(seconds=PREVIEW_SECONDS):
+            cursors.append({"client_id": row["client_id"], "user_id": user_id,
+                            "name": row["name"], "role": row["role"], **row["cursor"]})
         if (not own_client and row.get("elements") and
                 row.get("preview_at", row["seen_at"]) > timestamp - timedelta(seconds=PREVIEW_SECONDS)):
             previews.append({"client_id": row["client_id"], "user_id": user_id, "elements": row["elements"]})
@@ -181,7 +184,7 @@ def live_snapshot(lesson_id, client_id=None):
     board = db().whiteboards.find_one({"_id": lesson_id}, {"revision": 1})
     return {"revision": board["revision"] if board else 0,
             "viewers": sorted(viewers.values(), key=lambda viewer: (viewer["name"].casefold(), viewer["id"])),
-            "previews": previews}
+            "previews": previews, "cursors": cursors}
 
 
 def live_client_id(value):
@@ -220,6 +223,13 @@ def live_update(lesson_id):
               "name": g.user["name"], "role": g.user["role"], "sequence": sequence,
               "seen_at": timestamp, "expires_at": timestamp + timedelta(seconds=PRESENCE_SECONDS),
               "left": payload.get("leave", False)}
+    if "cursor" in payload:
+        cursor = payload["cursor"]
+        if cursor is not None:
+            if not isinstance(cursor, dict):
+                raise Problem("The whiteboard contains an invalid cursor.")
+            cursor = {axis: number(cursor.get(axis), -100000, 100000) for axis in ("x", "y")}
+        fields.update(cursor=cursor, cursor_at=timestamp)
     if "elements" in payload:
         elements = payload["elements"]
         if not isinstance(elements, list) or len(elements) > 200:
@@ -234,6 +244,7 @@ def live_update(lesson_id):
         fields.update(elements=cleaned, preview_at=timestamp)
     if fields["left"]:
         fields["elements"] = []
+        fields["cursor"] = None
     # The row is shared across web workers. Sequence numbers prevent delayed
     # preview requests from overwriting a newer clear/leave request.
     key = f"{lesson['_id']}:{g.user['_id']}:{client_id}"

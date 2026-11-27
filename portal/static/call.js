@@ -2,6 +2,7 @@
   'use strict';
   const root = document.querySelector('[data-call]');
   if (!root) return;
+  if (root.closest('[data-whiteboard]') && window.lessonDeskMobile?.matches) return;
   const $ = selector => root.querySelector(selector), $$ = selector => [...root.querySelectorAll(selector)];
   const dialog = $('[data-call-dialog]'), videoSource = $('[data-call-video-source]'), audioSource = $('[data-call-audio-source]');
   const enabled = {audio: true, video: true}, peers = new Map(), receivedSignals = new Set();
@@ -98,7 +99,7 @@
           const previous = stream; stream = next;
           for (const video of $$('[data-call-self], [data-call-preview-video]')) { video.srcObject = stream; video.play().catch(() => {}); }
           try {
-            for (const peer of peers.values()) for (const kind of ['audio', 'video']) await peer.senders[kind].replaceTrack(stream.getTracks().find(track => track.kind === kind) || null);
+            for (const peer of peers.values()) for (const kind of ['audio', 'video']) await peer.senders[kind]?.replaceTrack(stream.getTracks().find(track => track.kind === kind) || null);
           } finally { previous?.getTracks().forEach(track => track.stop()); }
           if (stopped || version !== configurationVersion) continue;
           for (const track of stream.getTracks()) track.onended = () => {
@@ -148,7 +149,21 @@
     };
     recorder.start(); setTimeout(() => { if (recorder.state !== 'inactive') recorder.stop(); }, 3000);
   });
-  async function signal(target, kind, data) { if (sessionId) await api(root.dataset.signals, {id: sessionId, target, kind, data}); }
+  function signal(target, kind, data) {
+    const currentSession = sessionId, peer = peers.get(target);
+    if (!currentSession || !peer) return Promise.resolve();
+    // Keep each description and its candidates in order, including across a
+    // brief signaling failure. Never send old media setup into a new session.
+    const send = async () => {
+      for (let attempt = 0; attempt < 3; attempt++) {
+        if (sessionId !== currentSession || peer.pc.connectionState === 'closed') return;
+        try { await api(root.dataset.signals, {id: currentSession, target, kind, data}); return; }
+        catch (error) { if (attempt === 2) throw error; await new Promise(resolve => setTimeout(resolve, 300*(attempt+1))); }
+      }
+    };
+    peer.outgoing = (peer.outgoing || Promise.resolve()).catch(() => {}).then(send);
+    return peer.outgoing;
+  }
   async function tune(sender, kind, poor = false) {
     try {
       const parameters = sender.getParameters(); if (!parameters.encodings?.length) return;
@@ -157,38 +172,78 @@
       await sender.setParameters(parameters);
     } catch { /* Browser-specific encoding controls are optional. */ }
   }
-  function removePeer(id, peer) { peer.pc.close(); peer.meter?.node.disconnect(); peer.tile.remove(); peers.delete(id); }
-  function peerFor(person) {
-    const previous = peers.get(person.id); if (previous) { previous.person = person; return previous; }
-    const pc = new RTCPeerConnection({iceServers: JSON.parse(root.dataset.ice), bundlePolicy: 'max-bundle'}), remoteStream = new MediaStream();
-    const tile = document.createElement('figure'); tile.className = 'call-tile is-audio-only';
-    const video = document.createElement('video'); video.autoplay = true; video.playsInline = true; video.srcObject = remoteStream;
-    const avatar = $('[data-call-self-tile] .call-audio-avatar').cloneNode(true), caption = document.createElement('figcaption');
-    caption.textContent = `${person.name} · ${person.role}`; tile.append(video, avatar, caption); $('[data-call-videos]').append(tile);
-    const peer = {pc, tile, video, stream: remoteStream, meter: null, senders: {}, makingOffer: false, ignoreOffer: false, settingAnswer: false, candidates: [], polite: sessionId > person.id, person}; peers.set(person.id, peer);
+  function playbackNotice() { $('[data-call-enable-audio]').hidden = ![...peers.values()].some(peer => peer.audioBlocked); }
+  async function playRemote(peer) {
+    if (peer.pc.connectionState === 'closed') return;
+    // Muted video can start even when the browser requires a gesture for audio.
+    peer.video.play().catch(() => {});
+    if (!peer.audio.srcObject?.getAudioTracks().length) return;
+    try { await peer.audio.play(); peer.audioBlocked = false; }
+    catch (error) { if (error.name === 'NotAllowedError') peer.audioBlocked = true; }
+    playbackNotice();
+  }
+  $('[data-call-enable-audio]').addEventListener('click', () => {
+    try { context(); } catch { /* Media elements can still play. */ }
+    for (const peer of peers.values()) playRemote(peer);
+  });
+  function removePeer(id, peer) {
+    peer.pc.close(); peer.meter?.node.disconnect(); peer.video.pause(); peer.audio.pause();
+    peer.video.srcObject = null; peer.audio.srcObject = null; peer.tile.remove(); peers.delete(id); playbackNotice();
+  }
+  async function attachMedia(peer) {
     for (const kind of ['audio', 'video']) {
-      const track = stream.getTracks().find(item => item.kind === kind), transceiver = pc.addTransceiver(track || kind, {direction: 'sendrecv', sendEncodings: [{maxBitrate: kind === 'audio' ? 48000 : 450000, priority: kind === 'audio' ? 'high' : 'low'}]});
+      const track = stream.getTracks().find(item => item.kind === kind) || null;
+      let transceiver = peer.pc.getTransceivers().find(item => !item.stopped && item.receiver.track.kind === kind);
+      if (!transceiver) transceiver = peer.pc.addTransceiver(track || kind, {direction: 'sendrecv', streams: [stream]});
+      else {
+        transceiver.direction = 'sendrecv';
+        transceiver.sender.setStreams?.(stream);
+        await transceiver.sender.replaceTrack(track);
+      }
       peer.senders[kind] = transceiver.sender;
       if (transceiver.setCodecPreferences) {
         const codecs = RTCRtpReceiver.getCapabilities(kind)?.codecs || [], preferred = kind === 'audio' ? 'audio/opus' : 'video/VP8';
         try { transceiver.setCodecPreferences([...codecs.filter(c => c.mimeType.toLowerCase() === preferred.toLowerCase()), ...codecs.filter(c => c.mimeType.toLowerCase() !== preferred.toLowerCase())]); } catch { /* Codec preferences are optional. */ }
       }
     }
+  }
+  function peerFor(person) {
+    const previous = peers.get(person.id); if (previous) { previous.person = person; return previous; }
+    const pc = new RTCPeerConnection({iceServers: JSON.parse(root.dataset.ice), bundlePolicy: 'max-bundle'}), remoteStream = new MediaStream();
+    const tile = document.createElement('figure'); tile.className = 'call-tile is-audio-only';
+    const video = document.createElement('video'); video.autoplay = true; video.playsInline = true; video.muted = true;
+    const audio = document.createElement('audio'); audio.autoplay = true;
+    const avatar = $('[data-call-self-tile] .call-audio-avatar').cloneNode(true), caption = document.createElement('figcaption');
+    caption.textContent = `${person.name} · ${person.role}`; tile.append(video, audio, avatar, caption); $('[data-call-videos]').append(tile);
+    const peer = {pc, tile, video, audio, stream: remoteStream, meter: null, senders: {}, makingOffer: false, ignoreOffer: false, settingAnswer: false, candidates: [], polite: sessionId > person.id, person}; peers.set(person.id, peer);
     pc.ontrack = event => {
+      for (const previous of remoteStream.getTracks().filter(track => track.kind === event.track.kind && track.id !== event.track.id)) remoteStream.removeTrack(previous);
       remoteStream.addTrack(event.track);
-      if (event.track.kind === 'audio') { peer.meter?.node.disconnect(); peer.meter = audioMeter(remoteStream); }
-      video.play().catch(() => message('Tap a participant tile to enable their audio.'));
+      // Bind populated, separate streams. Some browsers do not start an element
+      // assigned an empty stream, and blocked audio must not blank the picture.
+      if (event.track.kind === 'audio') {
+        audio.srcObject = new MediaStream(remoteStream.getAudioTracks());
+        peer.meter?.node.disconnect(); peer.meter = audioMeter(audio.srcObject);
+      } else video.srcObject = new MediaStream(remoteStream.getVideoTracks());
+      event.track.onunmute = () => playRemote(peer);
+      playRemote(peer);
     };
-    tile.addEventListener('click', () => { try { context(); } catch {} video.play().catch(() => {}); });
+    tile.addEventListener('click', () => { try { context(); } catch {} playRemote(peer); });
     pc.onicecandidate = event => { if (event.candidate) signal(person.id, 'candidate', event.candidate.toJSON()).catch(() => warning('Connectivity interrupted. Reconnecting…')); };
     pc.onnegotiationneeded = async () => {
+      // Choose one initial offerer. Keep perfect negotiation for later device
+      // changes and ICE restarts, without a collision on every initial join.
+      if (peer.polite && !pc.remoteDescription) return;
       try { peer.makingOffer = true; await pc.setLocalDescription(); await signal(person.id, 'description', pc.localDescription.toJSON()); }
       catch { warning('Call connection interrupted. Reconnecting…'); } finally { peer.makingOffer = false; }
     };
     pc.onconnectionstatechange = () => {
-      if (pc.connectionState === 'connected') { for (const kind of ['audio', 'video']) tune(peer.senders[kind], kind); message('Connected to the lesson call.'); }
+      if (pc.connectionState === 'connected') { for (const kind of ['audio', 'video']) tune(peer.senders[kind], kind); playRemote(peer); message('Connected to the lesson call.'); }
       if (['disconnected', 'failed'].includes(pc.connectionState)) { warning('A participant connection is interrupted. Reconnecting…'); if (pc.connectionState === 'failed') pc.restartIce(); }
     };
+    // The answerer attaches to the offered transceivers after receiving SDP.
+    // Pre-creating its own transceivers creates extra receive-only channels.
+    if (!peer.polite) attachMedia(peer).catch(() => warning('Unable to attach your camera or microphone. Reopen call settings to try again.'));
     return peer;
   }
   async function receive(item, roster) {
@@ -197,9 +252,10 @@
     if (item.kind === 'description') {
       const description = item.data, readyForOffer = !peer.makingOffer && (pc.signalingState === 'stable' || peer.settingAnswer), collision = description.type === 'offer' && !readyForOffer;
       peer.ignoreOffer = !peer.polite && collision; if (peer.ignoreOffer) return;
-      peer.settingAnswer = description.type === 'answer'; await pc.setRemoteDescription(description); peer.settingAnswer = false;
+      peer.settingAnswer = description.type === 'answer';
+      try { await pc.setRemoteDescription(description); } finally { peer.settingAnswer = false; }
       for (const candidate of peer.candidates.splice(0)) await pc.addIceCandidate(candidate);
-      if (description.type === 'offer') { await pc.setLocalDescription(); await signal(item.sender, 'description', pc.localDescription.toJSON()); }
+      if (description.type === 'offer') { await attachMedia(peer); await pc.setLocalDescription(); await signal(item.sender, 'description', pc.localDescription.toJSON()); }
     } else if (!peer.ignoreOffer) { if (pc.remoteDescription) await pc.addIceCandidate(item.data); else peer.candidates.push(item.data); }
   }
   async function poll() {
@@ -212,12 +268,15 @@
       for (const person of roster) if (person.id !== sessionId) peerFor(person);
       for (const [id, peer] of peers) if (!roster.some(person => person.id === id)) removePeer(id, peer);
       const data = await api(`${root.dataset.signals}?id=${currentSession}`); if (closed || sessionId !== currentSession) return;
+      const acknowledged = [];
       for (const item of data.signals) {
-        if (receivedSignals.has(item.id)) continue;
-        try { await receive(item, roster); } catch { warning('A participant is reconnecting. If audio does not return, leave and rejoin.'); }
-        receivedSignals.add(item.id);
+        if (closed || sessionId !== currentSession) return;
+        if (receivedSignals.has(item.id)) { acknowledged.push(item.id); continue; }
+        try { await receive(item, roster); receivedSignals.add(item.id); acknowledged.push(item.id); }
+        catch { warning('A participant is reconnecting. If audio does not return, leave and rejoin.'); }
       }
-      if (data.signals.length) await api(`${root.dataset.signals}/ack`, {id: currentSession, messages: data.signals.map(item => item.id)});
+      if (closed || sessionId !== currentSession) return;
+      if (acknowledged.length) await api(`${root.dataset.signals}/ack`, {id: currentSession, messages: acknowledged});
       if (receivedSignals.size > 1000) { const retained = [...receivedSignals].slice(-200); receivedSignals.clear(); for (const id of retained) receivedSignals.add(id); }
       lastPoll = Date.now(); if (peers.size === 0) message('You are in the call. Waiting for others to join…');
     } catch (error) { if (!closed && sessionId === currentSession) warning(`${error.message} If the connection does not return, leave and rejoin.`); }

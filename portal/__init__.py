@@ -34,6 +34,7 @@ def create_app(config=None):
         AUTH0_MANAGEMENT_CLIENT_SECRET=os.getenv("AUTH0_MANAGEMENT_CLIENT_SECRET", ""),
         AUTH0_MANAGEMENT_AUDIENCE=os.getenv("AUTH0_MANAGEMENT_AUDIENCE", "").strip(),
         AUTH0_CONNECTION=os.getenv("AUTH0_CONNECTION", "Username-Password-Authentication"),
+        AUTH0_HTTP_TIMEOUT=os.getenv("AUTH0_HTTP_TIMEOUT"),
         SMTP_HOST=os.getenv("SMTP_HOST", ""),
         SMTP_PORT=int(os.getenv("SMTP_PORT", "587")),
         SMTP_SECURITY=os.getenv("SMTP_SECURITY", "starttls").strip().lower(),
@@ -78,9 +79,17 @@ def create_app(config=None):
 
     local_hosts = ["localhost", "127.0.0.1"]
     is_local = base.hostname in local_hosts
+    auth0_timeout = app.config["AUTH0_HTTP_TIMEOUT"]
+    try:
+        auth0_timeout = float(auth0_timeout) if auth0_timeout else (30 if is_local else 10)
+    except (TypeError, ValueError):
+        raise RuntimeError("AUTH0_HTTP_TIMEOUT must be a positive number of seconds.") from None
+    if not 0 < auth0_timeout < float("inf"):
+        raise RuntimeError("AUTH0_HTTP_TIMEOUT must be a positive number of seconds.")
     app.config.update(
         AUTH0_ORIGIN=f"https://{domain}",
         AUTH0_MANAGEMENT_AUDIENCE=app.config["AUTH0_MANAGEMENT_AUDIENCE"] or f"https://{domain}/api/v2/",
+        AUTH0_HTTP_TIMEOUT=auth0_timeout,
         SESSION_COOKIE_SECURE=base.scheme == "https",
         TRUSTED_HOSTS=local_hosts if is_local else [base.hostname],
     )

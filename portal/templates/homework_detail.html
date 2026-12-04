@@ -26,7 +26,7 @@
           {{ csrf() }}
           <label>Photos or documents
             <input type="file" name="files" accept="{{ file_accept }}" multiple required>
-            <small>Up to five files at a time, 8 MB each. JPEG, PNG, WebP, HEIC, PDF, Word (.doc or .docx), or UTF-8 text.</small>
+            <small>Up to 100 files and 500 MB total per assignment. JPEG, PNG, WebP, and HEIC images are compressed automatically; PDF, Word, and UTF-8 text are also supported.</small>
           </label>
           <div class="form-actions"><button class="button primary">Upload work</button></div>
         </form>
@@ -80,7 +80,7 @@
             {% endif %}
             <label>Grade <span class="meta">(optional)</span><input name="grade" maxlength="100" placeholder="e.g. A, 8/10, or Complete" value="{{ assignment.grade|default('') }}"></label>
             <label>Marked photos or documents <span class="meta">(optional)</span><input type="file" name="files" accept="{{ file_accept }}" multiple>
-              <small>Up to five files at a time, 8 MB each. Photos, PDF, Word, or UTF-8 text.</small>
+              <small>Up to 100 files and 500 MB total per assignment. Photos are compressed automatically; PDF, Word, and UTF-8 text are also supported.</small>
             </label>
             <label>Feedback <span class="meta">(optional)</span><textarea name="marking_feedback" maxlength="4000" rows="4">{{ assignment.marking_feedback|default('') }}</textarea></label>
             <div class="form-actions"><button class="button primary">Mark homework completed</button></div>

@@ -1,8 +1,10 @@
 from io import BytesIO
 from datetime import timedelta
+from contextlib import contextmanager
 import json
 from time import monotonic, sleep
 
+from bson import ObjectId
 from flask import (
     Blueprint, Response, abort, current_app, flash, g, redirect, render_template,
     request, send_file, session, stream_with_context, url_for,
@@ -12,7 +14,8 @@ from pymongo.errors import PyMongoError
 from .core import Problem, atomic, date_field, db, lock_accounts, now, object_id, people, requires, text_field, zone
 from .email_notifications import queue_homework
 from .lessons import enrollment_for, tutor_students
-from .uploads import FILE_ACCEPT, selected_uploads
+from .uploads import (FILE_ACCEPT, MAX_HOMEWORK_BYTES, MAX_HOMEWORK_FILES, homework_bucket,
+                      selected_homework_uploads)
 
 bp = Blueprint("homework", __name__)
 PHOTO_FIELDS = {"created_at": 1, "homework_id": 1, "kind": 1, "filename": 1, "mimetype": 1, "uploaded_by": 1}
@@ -100,6 +103,13 @@ def next_homework_due(student_id, transaction=None):
 def save_attachments(assignment, contents, kind, transaction):
     if not contents:
         return
+    existing = list(db().homework_photos.find({"homework_id": assignment["_id"]},
+                                             {"upload_size": 1, "size": 1}, session=transaction))
+    if len(existing) + len(contents) > MAX_HOMEWORK_FILES:
+        raise Problem("An assignment can have up to 100 files.", 413)
+    used = sum(item.get("upload_size", item.get("size", 0)) for item in existing)
+    if used + sum(item["upload_size"] for item in contents) > MAX_HOMEWORK_BYTES:
+        raise Problem("An assignment can have up to 500 MB of files.", 413)
     timestamp = now()
     db().homework_photos.insert_many([
         {
@@ -108,6 +118,36 @@ def save_attachments(assignment, contents, kind, transaction):
         }
         for content in contents
     ], session=transaction)
+
+
+@contextmanager
+def staged_homework_uploads(*fields, required=True):
+    contents = selected_homework_uploads(*fields, required=required)
+    bucket = homework_bucket(db())
+    staged = []
+    try:
+        for content in contents:
+            owned_stream = content.pop("owned_stream", False)
+            stream = content.pop("stream", None)
+            if stream is None:
+                continue
+            blob_id = ObjectId()
+            try:
+                bucket.upload_from_stream_with_id(blob_id, content["filename"], stream)
+            finally:
+                if owned_stream:
+                    stream.close()
+            content["blob_id"] = blob_id
+            staged.append(blob_id)
+        yield contents
+    except Exception:
+        for blob_id in staged:
+            bucket.delete(blob_id)
+        raise
+    finally:
+        for content in contents:
+            if content.pop("owned_stream", False):
+                content.pop("stream").close()
 
 
 def notify_homework(assignment, recipients, message, email_kind, transaction, *, submitted_at=None):
@@ -138,8 +178,6 @@ def create():
     if request.form.get("due_options") == "yes":
         include_due = request.form.get("include_due") == "yes"
     due_on = date_field(due).isoformat() if due and include_due else None
-    contents = selected_uploads("files", required=False)
-
     def assign(transaction):
         lock_accounts(transaction, {tutor_id: "tutor", student_id: "student"})
         enrollment_for(tutor_id, student_id, transaction)
@@ -157,7 +195,8 @@ def create():
                         "homework assigned", transaction)
         return assignment["_id"]
 
-    homework_id = atomic(assign)
+    with staged_homework_uploads("files", required=False) as contents:
+        homework_id = atomic(assign)
     flash("Homework assigned.")
     return redirect(url_for("homework.detail", homework_id=homework_id), code=303)
 
@@ -180,14 +219,13 @@ def detail(homework_id):
 @requires("student", "parent", "tutor")
 def upload(homework_id):
     assignment = get_assignment(homework_id)
-    contents = selected_uploads("files", "photos")
-
     def save(transaction):
         current = lock_assignment(assignment, transaction)
         save_attachments(current, contents, "submission", transaction)
         db().homework.update_one({"_id": current["_id"]}, {"$unset": {"submitted_at": "", "submission_source": ""}}, session=transaction)
 
-    atomic(save)
+    with staged_homework_uploads("files", "photos") as contents:
+        atomic(save)
     flash("Work uploaded. Submit completed homework when it is ready for marking.")
     return redirect(url_for("homework.detail", homework_id=homework_id), code=303)
 
@@ -236,7 +274,6 @@ def submit(homework_id):
 @requires("tutor")
 def return_marked(homework_id):
     assignment = get_assignment(homework_id)
-    contents = selected_uploads("files", required=False)
     feedback = text_field(request.form, "marking_feedback", "homework feedback", limit=4000)
     grade = text_field(request.form, "grade", "a grade", limit=100)
     complete_without_submission = request.form.get("complete_without_submission") == "yes"
@@ -256,7 +293,8 @@ def return_marked(homework_id):
             "marking_feedback": feedback, "grade": grade,
         }}, session=transaction)
 
-    atomic(save)
+    with staged_homework_uploads("files", required=False) as contents:
+        atomic(save)
     flash("Homework marked as completed.")
     return redirect(url_for("homework.detail", homework_id=homework_id), code=303)
 
@@ -276,14 +314,17 @@ def delete_file(homework_id, photo_id):
             }, {"uploaded_by": 1}, session=transaction)
             if item and item.get("uploaded_by") != g.user["_id"]:
                 abort(403)
-        result = db().homework_photos.delete_one({
+        item = db().homework_photos.find_one_and_delete({
             "_id": item_id, **attachment_query(current["_id"]),
         }, session=transaction)
-        if not result.deleted_count:
+        if not item:
             abort(404)
         db().homework.update_one({"_id": current["_id"]}, {"$unset": {"submitted_at": "", "submission_source": ""}}, session=transaction)
+        return item.get("blob_id")
 
-    atomic(remove)
+    blob_id = atomic(remove)
+    if blob_id:
+        homework_bucket(db()).delete(blob_id)
     flash("Uploaded file removed. Submit completed homework again when it is ready.")
     return redirect(url_for("homework.detail", homework_id=homework_id), code=303)
 
@@ -295,12 +336,13 @@ def photo(homework_id, photo_id):
     assignment = get_assignment(homework_id)
     item = db().homework_photos.find_one({
         "_id": object_id(photo_id), "homework_id": assignment["_id"],
-    }, {"data": 1, "filename": 1, "mimetype": 1})
+    }, {"data": 1, "blob_id": 1, "filename": 1, "mimetype": 1})
     if not item:
         abort(404)
     mimetype = item.get("mimetype", "image/jpeg")
+    source = BytesIO(item["data"]) if "data" in item else homework_bucket(db()).open_download_stream(item["blob_id"])
     return send_file(
-        BytesIO(item["data"]), mimetype=mimetype, download_name=item.get("filename", "homework-photo.jpg"),
+        source, mimetype=mimetype, download_name=item.get("filename", "homework-photo.jpg"),
         as_attachment=mimetype != "image/jpeg",
     )
 

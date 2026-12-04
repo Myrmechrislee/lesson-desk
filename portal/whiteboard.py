@@ -15,7 +15,7 @@ from werkzeug.utils import secure_filename
 from .core import Problem, atomic, db, now, object_id, people, requires, zone
 from .calls import ice_servers
 from .lessons import get_lesson
-from .uploads import MAX_PHOTO_BYTES, prepare_photo
+from .uploads import MAX_PHOTO_BYTES, homework_data, prepare_photo
 
 bp = Blueprint("whiteboard", __name__)
 PDF_LOCK = Lock()  # PDFium cannot be called concurrently by gunicorn threads.
@@ -36,12 +36,13 @@ def accessible_lesson(lesson_id):
 
 
 def snapshot(board):
-    return {"revision": board["revision"], "elements": list(board["elements"].values())}
+    return {"revision": board["revision"], "elements": list(board["elements"].values()),
+            "calculator_enabled": board.get("calculator_enabled", False)}
 
 
 def load_board(lesson_id):
     db().whiteboards.update_one({"_id": lesson_id}, {"$setOnInsert": {
-        "revision": 0, "elements": {}, "updated_at": now(),
+        "revision": 0, "elements": {}, "calculator_enabled": False, "updated_at": now(),
     }}, upsert=True)
     return db().whiteboards.find_one({"_id": lesson_id})
 
@@ -134,8 +135,24 @@ def state(lesson_id):
     lesson = accessible_lesson(lesson_id)
     board = load_board(lesson["_id"])
     if request.args.get("since") == str(board["revision"]):
-        return {"revision": board["revision"], "unchanged": True}
+        return {"revision": board["revision"], "unchanged": True,
+                "calculator_enabled": board.get("calculator_enabled", False)}
     return snapshot(board)
+
+
+@bp.post("/lessons/<lesson_id>/whiteboard/calculator")
+@requires("tutor")
+def calculator(lesson_id):
+    lesson = accessible_lesson(lesson_id)
+    payload = request.get_json(silent=True)
+    if not isinstance(payload, dict) or type(payload.get("enabled")) is not bool:
+        raise Problem("Choose whether students can use the calculator.")
+    load_board(lesson["_id"])
+    result = db().whiteboards.find_one_and_update({"_id": lesson["_id"]}, {
+        "$set": {"calculator_enabled": payload["enabled"], "updated_at": now(), "updated_by": g.user["_id"]},
+        "$inc": {"revision": 1},
+    }, return_document=True)
+    return {"calculator_enabled": result["calculator_enabled"], "revision": result["revision"]}
 
 
 @bp.post("/lessons/<lesson_id>/whiteboard/state")
@@ -192,8 +209,9 @@ def live_snapshot(lesson_id, client_id=None):
             previews.append({"client_id": row["client_id"], "user_id": user_id, "elements": row["elements"]})
     # Read the revision after previews: a committed draft can be cleared while
     # this request runs, and the response must include its saved revision.
-    board = db().whiteboards.find_one({"_id": lesson_id}, {"revision": 1})
+    board = db().whiteboards.find_one({"_id": lesson_id}, {"revision": 1, "calculator_enabled": 1})
     return {"revision": board["revision"] if board else 0,
+            "calculator_enabled": board.get("calculator_enabled", False) if board else False,
             "viewers": sorted(viewers.values(), key=lambda viewer: (viewer["name"].casefold(), viewer["id"])),
             "previews": previews, "cursors": cursors}
 
@@ -355,7 +373,8 @@ def homework_files(lesson_id):
         mimetype = file.get("mimetype", "image/jpeg")
         grouped[file["homework_id"]].append({"id": str(file["_id"]), "filename": file.get("filename", "Homework photo"),
                                               "kind": file.get("kind") or "submission",
-                                              "supported": mimetype in {"image/jpeg", "application/pdf"}})
+                                              "supported": mimetype in {"image/jpeg", "application/pdf"}
+                                              and file.get("size", 0) <= MAX_PHOTO_BYTES})
     return {"assignments": [{"title": row["title"], "files": grouped[row["_id"]]} for row in assignments]}
 
 
@@ -369,10 +388,11 @@ def import_homework_file(lesson_id, file_id):
         abort(404)
     mimetype = source.get("mimetype", "image/jpeg")
     if mimetype == "application/pdf":
-        assets = pdf_pages(source["data"])
+        assets = pdf_pages(homework_data(source, db(), max_bytes=MAX_PHOTO_BYTES))
     elif mimetype == "image/jpeg":
-        with Image.open(BytesIO(source["data"])) as image:
-            assets = [{"data": source["data"], "width": image.width, "height": image.height, "mimetype": "image/jpeg"}]
+        data = homework_data(source, db(), max_bytes=MAX_PHOTO_BYTES)
+        with Image.open(BytesIO(data)) as image:
+            assets = [{"data": data, "width": image.width, "height": image.height, "mimetype": "image/jpeg"}]
     else:
         raise Problem("Convert this homework file to PDF before adding it to the whiteboard.")
     return store_assets(lesson, assets, source.get("filename", "Homework file"))

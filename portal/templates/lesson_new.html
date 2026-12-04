@@ -22,11 +22,11 @@
     <label>Learning topic
       <select name="topic_id" required data-booking-topic>
         <option value="">Choose a topic</option>
-        {% for topic in topics %}<option value="{{ topic._id }}" data-tutor-id="{{ topic.tutor_id }}" data-student-id="{{ topic.student_id }}" data-topic="{{ topic.topic or 'General lessons' }}">{{ topic.topic or 'General lessons' }} · {{ topic.rate_cents|money }} per lesson</option>{% endfor %}
+        {% for topic in topics %}<option value="{{ topic._id }}" data-tutor-id="{{ topic.tutor_id }}" data-student-id="{{ topic.student_id }}" data-topic="{{ topic.topic or 'General lessons' }}" data-current-goal="{{ current_goals.get(topic._id|string, '') }}">{{ topic.topic or 'General lessons' }} · {{ topic.rate_cents|money }} per lesson</option>{% endfor %}
       </select>
       <small>An administrator can add topics and set their rates in Students & topics.</small>
     </label>
-    <label>Lesson title<input name="title" maxlength="100" placeholder="Mathematics" required data-booking-title></label>
+    <label>Lesson title<input name="title" maxlength="300" placeholder="Current lesson goal" data-booking-title><small>Defaults to the current goal for this topic. You can change it.</small></label>
     <div class="fields two">
       <label>Repeat<select name="repeat" data-booking-repeat><option value="forever" selected>Weekly, until stopped</option><option value="count">Weekly, for a set number of weeks</option><option value="once">One lesson only</option></select></label>
       <label data-booking-weeks hidden>Weeks to schedule<input type="number" name="weeks" min="1" max="52" value="4" disabled></label>

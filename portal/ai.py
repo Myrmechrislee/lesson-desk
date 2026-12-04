@@ -1,16 +1,14 @@
 """Tutor-triggered OpenRouter drafts; generated text is reviewed before saving."""
 import base64
-from datetime import timedelta
 from io import BytesIO
 import json
 import math
 
-from flask import Blueprint, current_app, g, jsonify, request
+from flask import Blueprint, current_app, jsonify, request
 from PIL import Image, ImageDraw, ImageFont
-from pymongo.errors import DuplicateKeyError
 import requests
 
-from .core import Problem, db, now, requires
+from .core import Problem, db, requires
 from .lessons import get_lesson
 from .planning import MAX_BODY, export_plan, lesson_context
 
@@ -20,24 +18,9 @@ FEEDBACK_MODEL = "google/gemini-2.5-flash"
 ENDPOINT = "https://openrouter.ai/api/v1/chat/completions"
 
 
-def reserve_request(kind):
+def completion(kind, system, context, images=()):
     if not current_app.config.get("OPENROUTER_API_KEY"):
         raise Problem("AI generation is not configured yet. Your tutor can still write and save a plan or feedback.", 503)
-    timestamp = now()
-    key = f"{g.user['_id']}:{kind}"
-    try:
-        db().ai_requests.find_one_and_update(
-            {"_id": key, "$or": [{"available_at": {"$lte": timestamp}}, {"available_at": {"$exists": False}}]},
-            {"$set": {"available_at": timestamp + timedelta(seconds=60), "expires_at": timestamp + timedelta(days=1)}},
-            upsert=True,
-        )
-    except DuplicateKeyError:
-        raise Problem("Please wait a minute before generating another draft.", 429) from None
-    return key
-
-
-def completion(kind, system, context, images=()):
-    reserve_request(kind)
     content = [{"type": "text", "text": json.dumps(context, ensure_ascii=False)}]
     content.extend({"type": "image_url", "image_url": {"url": value}} for value in images)
     model = current_app.config.get("OPENROUTER_PLAN_MODEL", PLAN_MODEL) if kind == "plan" else current_app.config.get("OPENROUTER_FEEDBACK_MODEL", FEEDBACK_MODEL)
@@ -50,7 +33,7 @@ def completion(kind, system, context, images=()):
             "model": model, "messages": [{"role": "system", "content": system}, {"role": "user", "content": content}],
             "temperature": 0.4, "max_tokens": 5000 if kind == "plan" else 3000,
             "response_format": {"type": "json_object"},
-        }, timeout=(5, 45))
+        }, timeout=(5, 90 if kind == "feedback" else 45))
         response.raise_for_status()
         payload = response.json()
         message = payload["choices"][0]["message"]["content"]
@@ -66,9 +49,22 @@ def completion(kind, system, context, images=()):
         if not isinstance(result, dict):
             raise ValueError
         return result
-    except (requests.RequestException, ValueError, KeyError, IndexError, TypeError):
-        current_app.logger.warning("OpenRouter %s generation failed.", kind)
-        raise Problem("AI generation could not finish. Try again in a minute; your saved work has not changed.", 502) from None
+    except requests.HTTPError as error:
+        status = error.response.status_code if error.response is not None else None
+        current_app.logger.warning("OpenRouter %s generation rejected (HTTP %s).", kind, status)
+        if status in {401, 403}:
+            message = "AI service access was rejected. Ask an administrator to check the OpenRouter API key."
+        elif status == 429:
+            message = "The AI provider has reached a request or account limit. Try again shortly."
+        elif status in {400, 404}:
+            message = "The AI provider rejected this draft request. Check the configured AI model."
+        else:
+            message = "The AI provider could not finish this draft. Try again."
+        raise Problem(message, 502) from None
+    except (requests.RequestException, ValueError, KeyError, IndexError, TypeError) as error:
+        status = getattr(getattr(error, "response", None), "status_code", None)
+        current_app.logger.warning("OpenRouter %s generation failed: %s (HTTP %s).", kind, type(error).__name__, status)
+        raise Problem("AI generation could not finish. Try again; your saved work has not changed.", 502) from None
 
 
 def safe_board_context(lesson_id):
@@ -84,7 +80,11 @@ def safe_board_context(lesson_id):
         elements.append(clean)
     encoded = json.dumps(elements, ensure_ascii=False)
     # A snapshot lets the model see drawing/diagram relationships, including handwritten work.
-    image = render_board(rows, lesson_id)
+    try:
+        image = render_board(rows, lesson_id)
+    except (OSError, ValueError, TypeError, KeyError, ZeroDivisionError):
+        current_app.logger.warning("Whiteboard preview could not be rendered for feedback drafting.")
+        image = None
     return {"objects": encoded[:90000], "objects_truncated": len(encoded) > 90000, "snapshot_attached": bool(image)}, ([image] if image else [])
 
 

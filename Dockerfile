@@ -6,4 +6,4 @@ RUN pip install --no-cache-dir -r requirements.txt && useradd --system --no-crea
 COPY portal ./portal
 USER app
 EXPOSE 3001
-CMD ["gunicorn", "--bind", "0.0.0.0:3001", "--workers", "2", "--threads", "12", "--timeout", "60", "portal:create_app()"]
+CMD ["gunicorn", "--bind", "0.0.0.0:3001", "--workers", "2", "--threads", "12", "--timeout", "300", "portal:create_app()"]

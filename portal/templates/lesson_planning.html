@@ -13,7 +13,7 @@
           <p class="meta">Leave the plan empty if an agenda is not needed.{% if course_plan and (course_plan.body or course_plan.goals) %} AI uses the course plan and timeline. Review its draft before saving.{% else %} Add a course plan to generate an AI draft.{% endif %}</p>
           <p class="ai-progress" data-ai-progress role="status" hidden><span class="ai-spinner" aria-hidden="true"></span>Preparing your lesson plan…</p>
           <p class="meta" data-ai-error role="status" hidden></p>
-          <div class="ai-draft" data-ai-draft hidden><h3>Generated draft</h3><pre data-ai-draft-text></pre><button class="button secondary" type="button" data-ai-apply>Use this draft</button><p class="meta">This updates the editor. Save the plan when you are ready.</p></div>
+          <p class="meta" data-ai-draft role="status" hidden>Draft added to the editor. Review and save the plan when you are ready.</p>
         </form>
       {% elif lesson.get('lesson_plan') %}<div class="markdown-body">{{ lesson.lesson_plan|markdown }}</div>{% else %}<p class="meta">No lesson plan has been set.</p>{% endif %}
     </div>

@@ -36,7 +36,7 @@ services:
       - -c
       - >-
         flask --app portal init-db &&
-        exec gunicorn --bind 0.0.0.0:3001 --workers 2 --threads 12 --timeout 60 'portal:create_app()'
+        exec gunicorn --bind 0.0.0.0:3001 --workers 2 --threads 12 --timeout 300 'portal:create_app()'
     ports:
       - "127.0.0.1:3001:3001"
     healthcheck:

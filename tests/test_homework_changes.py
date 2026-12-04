@@ -1,9 +1,12 @@
 from io import BytesIO
 from datetime import datetime, timedelta, timezone
+from os import urandom
 from zipfile import ZipFile
 
 from PIL import Image
+from werkzeug.datastructures import FileStorage
 
+from portal.uploads import MAX_HOMEWORK_BYTES, prepare_homework_attachment
 from test_portal import app, database, users, sign_in, post, lesson_record
 
 
@@ -93,7 +96,6 @@ def test_family_homework_documents_completion_and_marking(app, database, users):
     assert current["marked_at"] and current["marking_feedback"] == ""
     assert b"Marked homework" in parent.get(path).data
     assert b"Marked" in student.get("/homework").data
-
     assert post(tutor, path + "/marked", files=pdf("more-marking.pdf"),
                 marking_feedback="Check question three.").status_code == 303
     assert b"Check question three." in parent.get(path).data
@@ -104,6 +106,62 @@ def test_family_homework_documents_completion_and_marking(app, database, users):
     assert "submitted_at" not in database.homework.find_one({"_id": assignment["_id"]})
     assert b"earlier submission" in student.get(path).data
     assert post(tutor, path + "/marked", files=pdf("must-wait.pdf")).status_code == 409
+
+
+def test_large_homework_document_streams_and_is_removed(app, database, users):
+    tutor = sign_in(app, users["tutor"])
+    student = sign_in(app, users["student"])
+    assert assign(tutor, users["student"]["_id"]).status_code == 303
+    assignment = database.homework.find_one({})
+    path = f"/homework/{assignment['_id']}"
+    data = b"%PDF-1.4\n" + b"x" * (9 * 1024 * 1024)
+    assert post(student, path + "/files", files=(BytesIO(data), "large.pdf")).status_code == 303
+    item = database.homework_photos.find_one({"filename": "large.pdf"})
+    assert item["size"] == len(data) and "blob_id" in item and "data" not in item
+    assert student.get(f"{path}/files/{item['_id']}").data == data
+    assert post(student, f"{path}/files/{item['_id']}/delete").status_code == 303
+    assert database.homework_photos.find_one({"_id": item["_id"]}) is None
+    assert database.homework_blobs.files.count_documents({}) == 0
+
+
+def test_homework_file_count_and_total_size_are_limited(app, database, users):
+    tutor = sign_in(app, users["tutor"])
+    student = sign_in(app, users["student"])
+    assert assign(tutor, users["student"]["_id"]).status_code == 303
+    assignment = database.homework.find_one({})
+    path = f"/homework/{assignment['_id']}"
+    too_many = [(BytesIO(b"text"), f"{number}.txt") for number in range(101)]
+    assert post(student, path + "/files", files=too_many).status_code == 400
+    database.homework_photos.insert_one({"homework_id": assignment["_id"], "kind": "assignment",
+                                         "upload_size": MAX_HOMEWORK_BYTES - 1, "size": 1})
+    assert post(student, path + "/files", files=(BytesIO(b"text"), "notes.txt")).status_code == 413
+    assert database.homework_photos.count_documents({"homework_id": assignment["_id"]}) == 1
+
+
+def test_large_png_and_heic_homework_images_are_compressed(app, database, users):
+    image = Image.frombytes("RGB", (1800, 1800), urandom(1800 * 1800 * 3))
+    png = BytesIO()
+    image.save(png, format="PNG")
+    png_data = png.getvalue()
+    assert len(png_data) > 8 * 1024 * 1024
+    compressed = prepare_homework_attachment(FileStorage(stream=BytesIO(png_data), filename="large.png"), len(png_data))
+    assert compressed["mimetype"] == "image/jpeg" and compressed["filename"] == "large.jpg"
+    assert compressed["size"] < len(png_data)
+    if "stream" in compressed:
+        compressed["stream"].close()
+    tutor = sign_in(app, users["tutor"])
+    student = sign_in(app, users["student"])
+    assert assign(tutor, users["student"]["_id"]).status_code == 303
+    assignment = database.homework.find_one({})
+    path = f"/homework/{assignment['_id']}"
+    assert post(student, path + "/files", files=(BytesIO(png_data), "large.png")).status_code == 303
+    item = database.homework_photos.find_one({"filename": "large.jpg"})
+    assert item["size"] < len(png_data) and "blob_id" in item
+    assert student.get(f"{path}/files/{item['_id']}").data.startswith(b"\xff\xd8")
+    heic = BytesIO()
+    Image.new("RGB", (100, 80), "green").save(heic, format="HEIF")
+    converted = prepare_homework_attachment(FileStorage(stream=BytesIO(heic.getvalue()), filename="photo.heic"), len(heic.getvalue()))
+    assert converted["mimetype"] == "image/jpeg" and converted["filename"] == "photo.jpg"
 
 
 def test_tutor_can_upload_and_submit_work_for_student(app, database, users):
@@ -171,8 +229,6 @@ def test_homework_validates_all_uploads_before_saving_and_supports_word(app, dat
     path = f"/homework/{assignment['_id']}"
     assert post(student, path + "/files", files=[pdf(), (BytesIO(b"<script>bad</script>"), "bad.pdf")]).status_code == 400
     assert database.homework_photos.count_documents({}) == 0
-    assert post(student, path + "/files", files=[pdf(f"work{i}.pdf") for i in range(6)]).status_code == 400
-    assert post(student, path + "/files", files=(BytesIO(b"x" * (8 * 1024 * 1024 + 1)), "large.txt")).status_code == 413
     assert database.homework_photos.count_documents({}) == 0
 
     word = BytesIO()

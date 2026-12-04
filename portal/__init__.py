@@ -47,8 +47,8 @@ def create_app(config=None):
         CALL_ICE_SERVERS=os.getenv("CALL_ICE_SERVERS", '[{"urls":"stun:stun.l.google.com:19302"}]'),
         CALL_TURN_SECRET=os.getenv("CALL_TURN_SECRET", ""),
         CALL_TURN_URLS=os.getenv("CALL_TURN_URLS", ""),
-        MAX_CONTENT_LENGTH=42 * 1024 * 1024,
-        MAX_FORM_PARTS=64,
+        MAX_CONTENT_LENGTH=501 * 1024 * 1024,
+        MAX_FORM_PARTS=128,
         PERMANENT_SESSION_LIFETIME=timedelta(hours=12),
         SESSION_COOKIE_NAME="lesson_desk_session",
         SESSION_COOKIE_HTTPONLY=True,
@@ -201,7 +201,7 @@ def create_app(config=None):
         message = {
             403: "This page is unavailable for your account.",
             404: "We couldn't find that page.",
-            413: "The upload is too large. Upload up to five files or photos of 8 MB each.",
+            413: "The upload is too large. Homework uploads support up to 500 MB total.",
         }.get(error.code, error.description)
         if isinstance(error, CSRFError):
             message = "This form expired. Open the page again and resubmit it."

@@ -38,7 +38,7 @@ def test_text_font_styles_are_validated_and_saved():
 def test_shared_whiteboard_conflict_preserves_both_writers(app, database, users):
     lesson = lesson_record(database, users, "student", now() - timedelta(minutes=1))
     tutor, student = (sign_in(app, users[role]) for role in ("tutor", "student"))
-    assert tutor.get(endpoint(lesson)).json == {"revision": 0, "elements": []}
+    assert tutor.get(endpoint(lesson)).json == {"revision": 0, "elements": [], "calculator_enabled": False}
     assert student.get(endpoint(lesson)).json["revision"] == 0
     first = text_object()
     assert json_post(tutor, endpoint(lesson), {"revision": 0, "changes": [{"id": first["id"], "element": first}]}).json == {"revision": 1}
@@ -49,7 +49,7 @@ def test_shared_whiteboard_conflict_preserves_both_writers(app, database, users)
     assert json_post(student, endpoint(lesson), {"revision": 1, "changes": [{"id": second["id"], "element": second}]}).status_code == 200
     shared = tutor.get(endpoint(lesson)).json
     assert {e["id"] for e in shared["elements"]} == {first["id"], second["id"]}
-    assert tutor.get(endpoint(lesson) + "?since=2").json == {"revision": 2, "unchanged": True}
+    assert tutor.get(endpoint(lesson) + "?since=2").json == {"revision": 2, "unchanged": True, "calculator_enabled": False}
     assert json_post(tutor, endpoint(lesson), {"revision": 2, "changes": [{"id": first["id"], "element": None}]}).status_code == 200
     assert [e["id"] for e in student.get(endpoint(lesson)).json["elements"]] == [second["id"]]
 
@@ -177,7 +177,7 @@ def test_live_previews_share_unfinished_work_and_viewers_without_saving(app, dat
     shared = student.get(endpoint(lesson, "live") + "?client_id=student-tab").json
     assert {viewer["name"] for viewer in shared["viewers"]} == {"Tutor", "Student"}
     assert shared["previews"][0]["elements"][0]["points"] == path["points"]
-    assert tutor.get(endpoint(lesson)).json == {"revision": 0, "elements": []}
+    assert tutor.get(endpoint(lesson)).json == {"revision": 0, "elements": [], "calculator_enabled": False}
 
     # A second packet extends the same stroke before it is finished.
     path["points"].append([30, 12])
@@ -214,7 +214,7 @@ def test_live_preview_expiry_heartbeat_and_multiple_tabs(app, database, users, m
     json_post(tutor, endpoint(lesson, "live"), live_payload(2))
     assert student.get(endpoint(lesson, "live")).json["previews"] == []  # Heartbeat cannot revive expired ink.
     timestamp += timedelta(seconds=31)
-    assert student.get(endpoint(lesson, "live")).json == {"revision": 0, "viewers": [], "previews": [], "cursors": []}
+    assert student.get(endpoint(lesson, "live")).json == {"revision": 0, "calculator_enabled": False, "viewers": [], "previews": [], "cursors": []}
 
 
 def test_live_revision_is_read_after_preview_changes(app, database, users, monkeypatch):
@@ -240,7 +240,7 @@ def test_live_revision_is_read_after_preview_changes(app, database, users, monke
 
     monkeypatch.setattr(Collection, "find", find)
     response = client.get(endpoint(lesson, "live"))
-    assert response.json == {"revision": 1, "viewers": [], "previews": [], "cursors": []}
+    assert response.json == {"revision": 1, "calculator_enabled": False, "viewers": [], "previews": [], "cursors": []}
 
 
 def test_live_sessions_are_lesson_scoped_and_validate_input(app, database, users):
@@ -248,7 +248,7 @@ def test_live_sessions_are_lesson_scoped_and_validate_input(app, database, users
     other = lesson_record(database, users, "sibling", now() + timedelta(days=2))
     tutor = sign_in(app, users["tutor"])
     json_post(tutor, endpoint(lesson, "live"), live_payload(elements=[text_object()]))
-    assert tutor.get(endpoint(other, "live")).json == {"revision": 0, "viewers": [], "previews": [], "cursors": []}
+    assert tutor.get(endpoint(other, "live")).json == {"revision": 0, "calculator_enabled": False, "viewers": [], "previews": [], "cursors": []}
     outsider = sign_in(app, users["other_tutor"])
     assert outsider.get(endpoint(lesson, "live")).status_code == 404
     assert json_post(outsider, endpoint(lesson, "live"), live_payload()).status_code == 404
@@ -257,6 +257,21 @@ def test_live_sessions_are_lesson_scoped_and_validate_input(app, database, users
                     live_payload(elements={}), live_payload(elements=[text_object(color="red")]),
                     live_payload(elements=[text_object(), text_object()]), live_payload(leave="yes")]:
         assert json_post(tutor, endpoint(lesson, "live"), payload).status_code == 400
+
+
+def test_tutor_controls_student_calculator_during_lesson(app, database, users):
+    lesson = lesson_record(database, users, "student", now() - timedelta(minutes=1))
+    tutor, student = (sign_in(app, users[role]) for role in ("tutor", "student"))
+    path = endpoint(lesson, "calculator")
+    assert student.get(endpoint(lesson)).json["calculator_enabled"] is False
+    assert json_post(student, path, {"enabled": True}).status_code == 403
+    assert json_post(tutor, path, {"enabled": "yes"}).status_code == 400
+    enabled = json_post(tutor, path, {"enabled": True})
+    assert enabled.status_code == 200 and enabled.json["calculator_enabled"] is True
+    assert student.get(endpoint(lesson)).json["calculator_enabled"] is True
+    assert student.get(endpoint(lesson, "live")).json["calculator_enabled"] is True
+    assert json_post(tutor, path, {"enabled": False}).status_code == 200
+    assert student.get(endpoint(lesson)).json["calculator_enabled"] is False
 
 
 def test_live_cursors_follow_tabs_expire_and_cannot_be_revived_by_old_updates(app, database, users, monkeypatch):

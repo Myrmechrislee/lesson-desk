@@ -19,7 +19,7 @@
 .board-status.error { color: #a53721; max-width: 300px; white-space: normal; }
 .board-presence { top: 72px; left: 16px; max-width: min(240px, 35vw); padding: .4rem .65rem; font-size: .7rem; color: #526958; }
 .board-presence::before { content: ''; display: inline-block; width: 7px; height: 7px; margin-right: 6px; background: #367251; border-radius: 50%; }
-.board-options { top: 94px; left: 50%; transform: translateX(-50%); display: flex; flex-wrap: wrap; justify-content: center; align-items: center; gap: .15rem; padding: .3rem; font-size: .75rem; max-width: calc(100% - 32px); }
+.board-options { top: 94px; left: 50%; transform: translateX(-50%); display: flex; flex-wrap: nowrap; justify-content: center; align-items: center; gap: .15rem; padding: .3rem; font-size: .75rem; max-width: calc(100% - 32px); white-space: nowrap; }
 .board-actions button, .board-options button, .board-options summary, .board-upload, .board-zoom button { border: 0; border-radius: 6px; padding: .55rem .6rem; background: transparent; color: var(--ink); font-weight: 600; font-size: .75rem; white-space: nowrap; }
 .board-actions button:hover, .board-options button:hover, .board-options summary:hover, .board-upload:hover, .board-zoom button:hover { background: #edf3ed; }
 .whiteboard button:disabled { opacity: .35; cursor: default; }
@@ -40,6 +40,7 @@
 .board-options .goal-check { width: 26px; height: 26px; padding: 0; border: 1px solid #cbd5cf; border-radius: 5px; font-size: 17px; }
 .board-goals .course-timeline { max-height: none; }
 .board-help > div { width: 300px; padding: 1rem; line-height: 1.7; }
+.board-help > summary { width: 28px; height: 28px; padding: 0 !important; display: grid; place-items: center; border: 1px solid #cbdccf !important; border-radius: 50% !important; font-size: .85rem !important; }
 .board-help p { margin-bottom: 0; }
 .board-upload input { position: absolute; width: 1px; height: 1px; min-height: 0; padding: 0; border: 0; overflow: hidden; clip-path: inset(50%); }
 .board-tools { left: 50%; bottom: 30px; transform: translateX(-50%); display: flex; gap: 3px; padding: .35rem; }
@@ -48,6 +49,18 @@
 .board-tools small { font-size: .6rem; }
 .board-tools button[aria-pressed="true"] { background: #e0edda; color: #1c4c35; }
 .board-tools button:hover { background: #eff4ec; }
+.board-tools button:disabled { opacity: .4; }
+.board-calculator { position: absolute; z-index: 3; left: 50%; bottom: 112px; transform: translateX(-50%); width: 260px; padding: .85rem; border: 1px solid #dce5d8; border-radius: 12px; background: #fff; box-shadow: 0 8px 30px #243d3525; }
+.board-calculator[hidden] { display: none; }
+.board-calculator-heading { display: flex; align-items: center; justify-content: space-between; margin-bottom: .6rem; }
+.board-calculator-heading button { border: 0; background: transparent; font-size: 1.3rem; }
+.board-calculator-permission { display: flex; align-items: center; gap: .4rem; margin-bottom: .6rem; font-size: .75rem; }
+.board-calculator-permission input { min-height: 0; }
+.board-calculator > input { width: 100%; min-height: 38px; text-align: right; font: 1rem ui-monospace, monospace; }
+.board-calculator output { display: block; min-height: 1.7rem; margin: .3rem 0; text-align: right; font: 600 .9rem ui-monospace, monospace; overflow-wrap: anywhere; }
+.board-calculator-keys { display: grid; grid-template-columns: repeat(4, 1fr); gap: .3rem; }
+.board-calculator-keys button { min-height: 35px; border: 1px solid #dce5d8; border-radius: 6px; background: #f7faf5; color: var(--ink); }
+.board-calculator-keys button:hover { background: #e0edda; }
 .board-settings { bottom: 112px; left: 50%; transform: translate(-50%, 8px); width: 292px; padding: 1rem; font-size: .75rem; opacity: 0; visibility: hidden; transition: opacity .16s, transform .16s, visibility .16s; pointer-events: none; max-height: calc(100dvh - 260px); overflow-y: auto; }
 .board-settings.is-open { opacity: 1; visibility: visible; transform: translate(-50%, 0); pointer-events: auto; }
 .board-settings-title, .board-color-heading, .board-fill-field { display: flex; align-items: center; justify-content: space-between; gap: .5rem; flex-wrap: wrap; }
@@ -96,7 +109,7 @@
 .board-math-preview small { font-size: .7rem; font-weight: 400; color: #61765e; }
 .board-math-preview > div { max-height: 190px; overflow: auto; }
 .board-math-preview canvas { display: block; max-width: 100%; }
-@media(max-width: 1000px) { .board-zoom { bottom: 110px; } .board-heading { max-width: 45%; } .board-actions { top: 78px; } .board-options { top: 126px; } .board-settings { max-height: calc(100dvh - 290px); } }
+@media(max-width: 1000px) { .board-zoom { bottom: 110px; } .board-heading { max-width: 45%; } .board-actions { top: 78px; } .board-options { top: 126px; font-size: .65rem; gap: 0; } .board-options > button, .board-options > details > summary, .board-upload { padding: .4rem .35rem; font-size: .65rem; } .board-settings { max-height: calc(100dvh - 290px); } }
 @media(max-width: 600px) {
   .board-return { top: 10px; left: 8px; padding: .65rem; }
   .board-heading { top: 8px; left: auto; right: 8px; transform: none; max-width: calc(100% - 100px); padding: .5rem .7rem; }
@@ -104,12 +117,12 @@
   .board-presence { top: 75px; left: 8px; max-width: 46%; font-size: .62rem; }
   .board-actions { top: 72px; right: 8px; } .board-actions button { padding: .4rem; font-size: .66rem; }
   .board-status { font-size: .6rem; top: calc(100% + 4px); }
-  .board-options { top: 125px; width: calc(100% - 16px); max-width: none; flex-wrap: wrap; justify-content: center; gap: 0; border-radius: 9px; }
+  .board-options { top: 125px; max-width: calc(100% - 16px); flex-wrap: nowrap; justify-content: center; gap: 0; border-radius: 9px; }
   .board-options button, .board-options summary, .board-upload { padding: .4rem; font-size: .64rem; }
   .board-tools { bottom: 28px; gap: 0; padding: .25rem; max-width: calc(100% - 12px); }
   .board-tools button { min-width: 0; width: 42px; padding: .4rem .25rem; } .board-tools small { font-size: .54rem; }
   .board-zoom { right: 8px; bottom: 106px; } .board-zoom button { padding: .45rem; font-size: .65rem; }
-  .board-settings { bottom: 153px; max-height: calc(100dvh - 345px); padding: .8rem; }
+  .board-settings, .board-calculator { bottom: 153px; max-height: calc(100dvh - 345px); padding: .8rem; }
   .board-hint { font-size: .56rem; } .board-help > div { right: -15px; width: 285px; }
   .board-templates > div { right: -75px; } .board-empty { font-size: 1rem; }
 }

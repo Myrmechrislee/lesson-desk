@@ -120,27 +120,21 @@
     const progress = scope.querySelector('[data-ai-progress]');
     const error = scope.querySelector('[data-ai-error]');
     const draft = scope.querySelector('[data-ai-draft]');
-    let generated = null;
     button.addEventListener('click', async () => {
       error.hidden = true; draft.hidden = true; progress.hidden = false; button.disabled = true;
       try {
         const response = await fetch(button.dataset.aiGenerate, { method:'POST', headers:{ 'Content-Type':'application/json', 'X-CSRFToken':csrf() }, body:JSON.stringify({ status:form.querySelector('[name="status"]')?.value }) });
         if (!response.ok) throw new Error(await readError(response));
-        generated = await response.json();
-        scope.querySelector('[data-ai-draft-text]').textContent = kind === 'plan' ? generated.lesson_plan : `For the parent\n\n${generated.parent_feedback}\n\nFor the student\n\n${generated.student_feedback}`;
+        const generated = await response.json();
+        const keys = kind === 'plan' ? ['lesson_plan'] : ['parent_feedback', 'student_feedback'];
+        keys.forEach(key => {
+          const field = form.querySelector(`[name="${key}"]`);
+          if (field) { field.value = generated[key]; field.dispatchEvent(new Event('input', { bubbles:true })); }
+        });
         draft.hidden = false;
+        form.querySelector(`[name="${keys[0]}"]`)?.focus();
       } catch (failure) { error.textContent = failure.message; error.hidden = false; }
       finally { progress.hidden = true; button.disabled = false; }
-    });
-    scope.querySelector('[data-ai-apply]').addEventListener('click', () => {
-      if (!generated) return;
-      const keys = kind === 'plan' ? ['lesson_plan'] : ['parent_feedback', 'student_feedback'];
-      keys.forEach(key => {
-        const field = form.querySelector(`[name="${key}"]`);
-        if (field) { field.value = generated[key]; field.dispatchEvent(new Event('input', { bubbles:true })); }
-      });
-      draft.hidden = true;
-      form.querySelector(`[name="${keys[0]}"]`)?.focus();
     });
   });
 })();

@@ -226,7 +226,7 @@ def test_ai_drafts_are_tutor_only_grounded_and_not_saved(app, database, users, m
     assert "2x = 6" in body[0]["text"] and "Practice equations" in body[0]["text"] and "Algebra" in body[0]["text"]
     assert body[1]["type"] == "image_url"
     assert "secret-test-key" not in json.dumps(calls[1][1]["json"])
-    assert tutor.post(path + "/generate-feedback", headers=headers, json={"status": "completed"}).status_code == 429
+    assert tutor.post(path + "/generate-feedback", headers=headers, json={"status": "completed"}).status_code == 200
     for role in ("parent", "student", "other_tutor"):
         client = sign_in(app, users[role])
         result = client.post(path + "/generate-plan", headers={"X-CSRFToken": csrf(client)}, json={})
@@ -249,3 +249,11 @@ def test_ai_config_errors_and_failed_provider_do_not_modify_lesson(app, database
     assert response.status_code == 502 and b"secret internal details" not in response.data
     assert database.lessons.find_one({"_id": lesson["_id"]})["lesson_plan"] == "Practice equations"
     assert tutor.post(path + "/generate-feedback", json={"status": "scheduled"}, headers=headers).status_code == 400
+    assert tutor.post(path + "/generate-feedback", json={"status": "completed"}, headers=headers).status_code == 502
+    assert tutor.post(path + "/generate-feedback", json={"status": "completed"}, headers=headers).status_code == 502
+    def rejected(*args, **kwargs):
+        result = requests.Response(); result.status_code = 401
+        return result
+    monkeypatch.setattr(requests, "post", rejected)
+    denied = tutor.post(path + "/generate-feedback", json={"status": "completed"}, headers=headers)
+    assert denied.status_code == 502 and "OpenRouter API key" in denied.json["error"]

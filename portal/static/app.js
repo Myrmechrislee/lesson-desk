@@ -189,8 +189,9 @@ if (bookingForm) {
 
   const selectTopic = () => {
     const selected = topic.selectedOptions[0];
-    if (!title.value || title.value === previousTitle) title.value = selected?.dataset.topic || "";
-    previousTitle = selected?.dataset.topic || "";
+    const defaultTitle = selected?.dataset.currentGoal || selected?.dataset.topic || "";
+    if (!title.value || title.value === previousTitle) title.value = defaultTitle;
+    previousTitle = defaultTitle;
   };
   const filterTopics = () => {
     for (const option of topic.options) {

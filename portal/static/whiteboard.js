@@ -6,6 +6,7 @@
   const $ = s => root.querySelector(s), $$ = s => [...root.querySelectorAll(s)];
   const canvas = $('[data-board-canvas]'), stage = $('[data-board-stage]'), ctx = canvas.getContext('2d');
   const status = $('[data-board-status]'), dialog = $('[data-board-text-dialog]'), settings = $('[data-board-settings]');
+  const calculatorPanel = $('[data-board-calculator]'), calculatorButton = $('[data-board-calculator-button]');
   const objects = new Map(), pending = new Map(), images = new Map(), remote = new Map(), committing = new Map();
   const selection = new Set(), undo = [], redo = [];
   const cursors = new Map(), cursorLayer = $('[data-board-cursors]');
@@ -36,10 +37,27 @@
     $('[data-board-empty]').hidden = objects.size > 0 || !!draft || !!editing || remote.size > 0;
   }
   function settingsOpen(open) {
+    if (open) { calculatorOpen(false); $$('details[open]').forEach(item => { item.open = false; }); }
     settings.classList.toggle('is-open', open); settings.setAttribute('aria-hidden', String(!open)); settings.inert = !open;
+  }
+  function calculatorOpen(open) {
+    if (open) { settingsOpen(false); $$('details[open]').forEach(item => { item.open = false; }); }
+    calculatorPanel.hidden = !open;
+    calculatorButton.setAttribute('aria-expanded', String(open));
+    if (open) $('[data-board-calculator-expression]').focus();
+  }
+  function calculatorAccess(enabled) {
+    const student = root.dataset.role === 'student';
+    calculatorButton.disabled = student && !enabled;
+    calculatorButton.title = student && !enabled ? 'Calculator (tutor must enable)' : 'Calculator';
+    const permission = $('[data-board-calculator-enable]');
+    if (permission) permission.checked = enabled;
+    if (calculatorButton.disabled) calculatorOpen(false);
   }
   function choose(next, showSettings = true) {
     finish();
+    calculatorOpen(false);
+    $$('details[open]').forEach(item => { item.open = false; });
     const selected=[...selection].map(id=>objects.get(id)).filter(Boolean);
     const compatible=next==='shape'?['rect','ellipse','polygon']:next==='path'?['path']:next==='line'?['line']:[];
     const preserve=selected.length && selected.every(e=>compatible.includes(e.type));
@@ -68,6 +86,7 @@
   }
   function receive(data) {
     if (data.revision < revision) return;
+    calculatorAccess(data.calculator_enabled);
     const active = gesture?.before?.map(e => clone(objects.get(e.id))).filter(Boolean) || [];
     revision = data.revision;
     if (!data.unchanged) {
@@ -134,6 +153,7 @@
       } else response = await fetch(`${root.dataset.live}?client_id=${clientId}`, {cache: 'no-store'});
       if (!response.ok) throw new Error('Live connection interrupted');
       const data = await response.json();
+      calculatorAccess(data.calculator_enabled);
       if (changed || heartbeat) { lastLive = signature; lastElements = elementSignature; lastHeartbeat = Date.now(); }
       // A cleared draft may already be saved. Read that revision before removing
       // its preview so remote strokes stay visible throughout the handoff.
@@ -468,6 +488,8 @@
   });
   canvas.addEventListener('pointerdown',event=>{
     if (!loaded || event.button>1) return;
+    if (settings.classList.contains('is-open')) { event.preventDefault(); settingsOpen(false); canvas.focus(); return; }
+    if (!calculatorPanel.hidden) { event.preventDefault(); calculatorOpen(false); canvas.focus(); return; }
     const p=position(event); event.preventDefault(); canvas.focus(); canvas.setPointerCapture(event.pointerId); settingsOpen(false);
     $$('details[open]').forEach(e=>{e.open=false;});
     if (space || event.button===1) { gesture={kind:'pan',screen:{x:event.clientX,y:event.clientY},pan:{...pan}}; return; }
@@ -552,6 +574,57 @@
   canvas.addEventListener('wheel',event=>{event.preventDefault();const r=canvas.getBoundingClientRect();if(event.ctrlKey||event.metaKey)zoomAt(Math.exp(-event.deltaY*.005),event.clientX-r.left,event.clientY-r.top);else{pan.x-=event.deltaX;pan.y-=event.deltaY;draw();}},{passive:false});
   $$('[data-board-tool]').forEach(b=>b.addEventListener('click',()=>choose(b.dataset.boardTool)));
   $('[data-board-settings-close]').addEventListener('click',()=>{settingsOpen(false);canvas.focus();});
+  $$('.board-options details').forEach(menu => menu.addEventListener('toggle', () => {
+    if (!menu.open) return;
+    settingsOpen(false); calculatorOpen(false);
+    $$('.board-options details[open]').forEach(other => { if (other !== menu) other.open = false; });
+  }));
+  calculatorButton.addEventListener('click', () => calculatorOpen(calculatorPanel.hidden));
+  $('[data-board-calculator-close]').addEventListener('click', () => { calculatorOpen(false); canvas.focus(); });
+  const calculatorInput = $('[data-board-calculator-expression]'), calculatorResult = $('[data-board-calculator-result]');
+  function calculate(expression) {
+    const source = expression.replaceAll('×', '*').replaceAll('÷', '/').replaceAll('−', '-').replace(/\s/g, '');
+    if (!source || source.length > 120) throw new Error('Enter a calculation.');
+    let at = 0;
+    const number = () => {
+      const match = /^(?:\d+(?:\.\d*)?|\.\d+)/.exec(source.slice(at));
+      if (!match) throw new Error('Check the calculation.');
+      at += match[0].length; return Number(match[0]);
+    };
+    const atom = () => {
+      if (source[at] === '+' || source[at] === '-') { const sign = source[at++] === '-' ? -1 : 1; return sign * atom(); }
+      if (source[at] === '(') { at++; const value = sum(); if (source[at++] !== ')') throw new Error('Close the bracket.'); return value; }
+      return number();
+    };
+    const product = () => { let value = atom(); while (source[at] === '*' || source[at] === '/') { const operator = source[at++], right = atom(); value = operator === '*' ? value * right : value / right; } return value; };
+    const sum = () => { let value = product(); while (source[at] === '+' || source[at] === '-') { const operator = source[at++], right = product(); value = operator === '+' ? value + right : value - right; } return value; };
+    const value = sum();
+    if (at !== source.length || !Number.isFinite(value)) throw new Error('Check the calculation.');
+    return String(Number(value.toPrecision(12)));
+  }
+  function showCalculation() {
+    try { calculatorResult.textContent = calculate(calculatorInput.value); }
+    catch (error) { calculatorResult.textContent = error.message; }
+  }
+  $$('[data-board-calculator-key]').forEach(button => button.addEventListener('click', () => {
+    const key = button.dataset.boardCalculatorKey;
+    if (key === 'C') { calculatorInput.value = ''; calculatorResult.textContent = ''; }
+    else if (key === '⌫') { calculatorInput.value = calculatorInput.value.slice(0, -1); calculatorResult.textContent = ''; }
+    else if (key === '=') showCalculation();
+    else { calculatorInput.value += key; calculatorResult.textContent = ''; }
+    calculatorInput.focus();
+  }));
+  calculatorInput.addEventListener('keydown', event => { if (event.key === 'Enter') { event.preventDefault(); showCalculation(); } });
+  const calculatorPermission = $('[data-board-calculator-enable]');
+  calculatorPermission?.addEventListener('change', async () => {
+    calculatorPermission.disabled = true;
+    try {
+      const response = await fetch(root.dataset.calculatorUrl, {method:'POST', headers:{'Content-Type':'application/json', 'X-CSRFToken':root.dataset.token}, body:JSON.stringify({enabled:calculatorPermission.checked})});
+      if (!response.ok) throw new Error(await responseError(response));
+      const updated = await response.json(); calculatorAccess(updated.calculator_enabled); poll();
+    } catch (error) { calculatorPermission.checked = !calculatorPermission.checked; setStatus(error.message, true); }
+    finally { calculatorPermission.disabled = false; }
+  });
   function changeStyle(field,value) { const changes=[...selection].map(id=>clone(objects.get(id))).filter(Boolean).filter(e=>field!=='fill'||['rect','ellipse','polygon'].includes(e.type)).map(e=>({id:e.id,element:{...e,[field]:value}}));apply(changes); }
   function refreshPresets() {
     $('[data-board-width-value]').textContent=`${$('[data-board-width]').value} px`;
@@ -691,7 +764,14 @@
   document.addEventListener('keydown',event=>{
     if(!loaded)return;
     if(event.key==='Escape' && event.target.closest('dialog:not([data-board-text-dialog])'))return;
-    if(event.key==='Escape'){event.preventDefault();if(dialog.open)dialog.close('cancel');finish(true);choose('select',false);$$('details[open]').forEach(e=>{e.open=false;});canvas.focus();return;}
+    if(event.key==='Escape'){
+      if (dialog.open) { event.preventDefault(); dialog.close('cancel'); return; }
+      if (settings.classList.contains('is-open')) { event.preventDefault(); settingsOpen(false); canvas.focus(); return; }
+      if (!calculatorPanel.hidden) { event.preventDefault(); calculatorOpen(false); canvas.focus(); return; }
+      const openMenus = $$('details[open]');
+      if (openMenus.length) { event.preventDefault(); openMenus.forEach(menu => { menu.open = false; }); canvas.focus(); return; }
+      event.preventDefault(); finish(true); choose('select',false); canvas.focus(); return;
+    }
     if(event.target.closest('input,textarea,select,dialog'))return;
     if(event.code==='Space'){event.preventDefault();space=true;}
     if(event.key==='Shift'&&gesture?.last)updateGesture(gesture.last,true);

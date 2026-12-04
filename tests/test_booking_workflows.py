@@ -3,6 +3,7 @@ from datetime import date, timedelta
 import pytest
 
 from portal.core import boundary, ensure_indexes, now, stamp, today
+from portal.planning import validate_plan
 from portal.recurring import HORIZON_WEEKS, maintain_series
 from test_portal import app, database, users, lesson_record, post, sign_in
 
@@ -42,6 +43,22 @@ def test_weekly_booking_defaults_to_ongoing_and_extends_without_duplicates(app, 
     assert database.lessons.count_documents({"series_id": series["_id"]}) == 0
     tutor.get("/lessons", query_string={"week": str(far_week)})
     assert database.lessons.count_documents({"series_id": series["_id"]}) == 0
+
+
+def test_lesson_and_whiteboard_titles_default_to_current_goal(app, database, users):
+    tutor = sign_in(app, users["tutor"])
+    topic = database.enrollments.find_one({"student_id": users["student"]["_id"]})
+    plan = validate_plan({"version": 1, "title": "Mathematics", "body": "", "goals": [
+        {"title": "Solve linear equations", "due_at": "2030-01-01", "completed": False},
+    ]})
+    database.course_plans.insert_one({"_id": topic["_id"], **plan})
+    page = tutor.get("/lessons/new")
+    assert b'data-current-goal="Solve linear equations"' in page.data
+    form = booking(app, users, title="", repeat="once", topic_id=str(topic["_id"]))
+    assert post(tutor, "/lessons/new", **form).status_code == 303
+    lesson = database.lessons.find_one({})
+    assert lesson["title"] == "Solve linear equations"
+    assert b"<h1>Solve linear equations</h1>" in tutor.get(f"/lessons/{lesson['_id']}/whiteboard").data
 
 
 def test_ongoing_booking_reserves_unmaterialized_weeks_and_keeps_cancelled_occurrences(app, database, users):

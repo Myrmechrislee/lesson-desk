@@ -201,8 +201,13 @@ def new():
     else:
         enrollments, names = tutor_students()
         topics, _ = tutor_topics()
+    from .planning import timeline
+    plans = {row["_id"]: row for row in db().course_plans.find({"_id": {"$in": [topic["_id"] for topic in topics]}})}
+    current_goals = {str(topic["_id"]): next((goal["title"] for goal in timeline(plans[topic["_id"]])
+                                               if goal["state"] == "current"), "")
+                     for topic in topics if topic["_id"] in plans}
     return render_template("lesson_new.html", enrollments=enrollments, topics=topics, names=names,
-                           tutors=tutors, default_day=today() + timedelta(days=1))
+                           tutors=tutors, current_goals=current_goals, default_day=today() + timedelta(days=1))
 
 
 def booking_tutor(values):
@@ -312,7 +317,7 @@ def create():
     duration = timedelta(minutes=minutes)
     mode, weeks = repeat_options(request.form)
     topic_id = object_id(request.form["topic_id"]) if request.form.get("topic_id") else None
-    title = text_field(request.form, "title", "a lesson title", limit=100, required=True)
+    requested_title = text_field(request.form, "title", "a lesson title", limit=300)
     starts = weekly_starts(first, weeks)
     if tutor_id == student_id:
         raise Problem("Choose a student account.")
@@ -320,6 +325,10 @@ def create():
     def schedule(transaction):
         booking_parties(tutor_id, student_id, transaction)
         enrollment = enrollment_for(tutor_id, student_id, transaction, topic_id=topic_id, require_topic=True)
+        from .planning import timeline
+        plan = db().course_plans.find_one({"_id": enrollment["_id"]}, session=transaction)
+        current_goal = next((goal["title"] for goal in timeline(plan) if goal["state"] == "current"), "") if plan else ""
+        title = requested_title or current_goal or enrollment.get("topic", "General lessons")
         if mode == "forever":
             series = series_record(tutor_id, student_id, enrollment, title, first, minutes,
                                    skip_availability=skip_availability, created_by=g.user["_id"])

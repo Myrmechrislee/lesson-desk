@@ -1,5 +1,6 @@
 from datetime import timedelta
 import smtplib
+import pytest
 
 from bson import ObjectId
 
@@ -10,6 +11,33 @@ from portal.lesson_reminders import deliver_next_reminder, enqueue_reminders
 from portal.onboarding import enqueue_onboarding
 from test_email_delivery import create_invoice
 from test_portal import app, database, users, lesson_record, post, sign_in
+
+
+@pytest.mark.parametrize("role, choices", [
+    ("tutor", ("weekly_lessons", "daily_lessons", "homework_submitted")),
+    ("parent", ("weekly_lessons", "daily_lessons", "invoices", "homework_assigned")),
+    ("student", ("weekly_lessons", "daily_lessons", "homework_assigned")),
+])
+def test_email_settings_default_to_on_and_save_independently(app, database, users, role, choices):
+    client = sign_in(app, users[role])
+    page = client.get("/settings").get_data(as_text=True)
+    for key in choices:
+        assert f'name="{key}" value="yes" checked' in page
+    assert post(client, "/settings/email", weekly_lessons="yes").status_code == 303
+    saved = database.users.find_one({"_id": users[role]["_id"]})
+    assert saved["preferences"]["email_notifications"] == {key: key == "weekly_lessons" for key in choices}
+    page = client.get("/settings").get_data(as_text=True)
+    assert 'name="weekly_lessons" value="yes" checked' in page
+    for key in choices[1:]:
+        assert f'name="{key}" value="yes" checked' not in page
+    assert post(client, "/settings", timezone="Asia/Shanghai", time_format="24").status_code == 303
+    assert database.users.find_one({"_id": users[role]["_id"]})["preferences"]["email_notifications"] == saved["preferences"]["email_notifications"]
+
+
+def test_admin_has_no_optional_email_choices(app, users):
+    admin = sign_in(app, users["admin"])
+    assert b"Save email preferences" not in admin.get("/settings").data
+    assert post(admin, "/settings/email", invoices="yes").status_code == 400
 
 
 def assign(app, users):
@@ -60,6 +88,55 @@ def test_homework_assignment_and_submission_are_visible_and_emailed(app, databas
     assert any("has submitted Fractions" in contents[2] for contents in sent)
     assert database.email_notifications.count_documents({"state": "sent"}) == 3
     assert b"Homework submitted: Fractions" in admin.get("/admin/email-notifications?state=sent").data
+
+
+def test_homework_opt_out_applies_to_queued_mail_and_new_submissions(app, database, users, monkeypatch):
+    homework_id = assign(app, users)
+    student = sign_in(app, users["student"])
+    tutor = sign_in(app, users["tutor"])
+    assert post(student, "/settings/email", weekly_lessons="yes", daily_lessons="yes").status_code == 303
+    assert post(tutor, "/settings/email", weekly_lessons="yes", daily_lessons="yes").status_code == 303
+    sent = []
+    app.config.update(SMTP_HOST="smtp.example.test", MAIL_FROM="lessons@example.test")
+    monkeypatch.setattr("portal.email_notifications.send_homework", lambda job, contents: sent.append(contents))
+    with app.app_context():
+        while deliver_next_homework():
+            pass
+    assert [address for address, _, _ in sent] == [users["parent"]["email"]]
+    assert database.email_notifications.count_documents({"kind": "homework assigned", "state": "skipped"}) == 1
+    assert post(student, f"/homework/{homework_id}/submit", submission_notes="Finished").status_code == 303
+    assert database.email_notifications.count_documents({"kind": "homework submitted"}) == 0
+    assert database.notifications.count_documents({"kind": "homework", "user_id": users["tutor"]["_id"]}) == 1
+
+
+def test_invoice_opt_out_and_admin_html_preview(app, database, users, monkeypatch):
+    invoice = create_invoice(app, database, users)
+    parent = sign_in(app, users["parent"])
+    tutor = sign_in(app, users["tutor"])
+    admin = sign_in(app, users["admin"])
+    assert post(parent, "/settings/email", weekly_lessons="yes", daily_lessons="yes", homework_assigned="yes").status_code == 303
+    app.config.update(SMTP_HOST="smtp.example.test", MAIL_FROM="lessons@example.test")
+    monkeypatch.setattr("portal.billing.send_invoice", lambda row: pytest.fail("Opted-out parent received an invoice email"))
+    with app.app_context():
+        assert deliver_next()
+    assert database.invoices.find_one({"_id": invoice["_id"]})["delivery"]["state"] == "skipped"
+    assert database.email_notifications.find_one({"kind": "invoice"})["state"] == "skipped"
+    assert post(parent, "/settings/email", weekly_lessons="yes", daily_lessons="yes", invoices="yes", homework_assigned="yes").status_code == 303
+    assert post(tutor, f"/invoices/{invoice['_id']}/resend").status_code == 303
+    monkeypatch.setattr("portal.billing.send_invoice", lambda row: None)
+    with app.app_context():
+        assert deliver_next()
+    notice = database.email_notifications.find_one({"kind": "invoice", "state": "sent"})
+    path = f"/admin/email-notifications/{notice['_id']}"
+    assert b"HTML email" in admin.get(path).data
+    html = admin.get(path + "/html")
+    assert html.status_code == 200 and invoice["number"].encode() in html.data
+    assert "frame-ancestors 'self'" in html.headers["Content-Security-Policy"]
+    database.invoices.update_one({"_id": invoice["_id"]}, {"$set": {"total_cents": 999999}})
+    assert admin.get(path + "/html").data == html.data
+    assert parent.get(path).status_code == 403
+    assert parent.get(path + "/html").status_code == 403
+    assert admin.get("/admin/email-notifications/bad-id").status_code == 404
 
 
 def test_homework_mail_skips_stale_family_links_and_old_submissions(app, database, users, monkeypatch):

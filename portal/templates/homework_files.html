@@ -13,7 +13,7 @@
         {% endif %}
         <span class="file-caption">{{ filename }}</span>
       </a>
-      {% if removable %}
+      {% if removable and (g.user.role != 'tutor' or item.uploaded_by == g.user._id) %}
         <form method="post" action="{{ url_for('homework.delete_file', homework_id=assignment._id, photo_id=item._id) }}">
           {{ csrf() }}<button class="text-link" aria-label="Remove {{ filename }}">Remove file</button>
         </form>

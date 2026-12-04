@@ -38,6 +38,11 @@ def preferences(user=None):
     return (user or {}).get("preferences", {})
 
 
+def email_enabled(user, kind):
+    """Missing choices on existing accounts keep the original opt-in behavior."""
+    return preferences(user).get("email_notifications", {}).get(kind) is not False
+
+
 def zone(user=None):
     name = preferences(user).get("timezone")
     return ZoneInfo(name) if name else current_app.extensions["zone"]

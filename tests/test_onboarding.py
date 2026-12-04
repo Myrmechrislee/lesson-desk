@@ -58,7 +58,9 @@ def test_onboarding_email_contains_guide_private_links_and_bold_fee(security, re
         }.items()},
     }
     with application.app_context():
-        send_onboarding({"_id": "welcome:test", "attempts": 1}, contents)
+        preview = send_onboarding({"_id": "welcome:test", "attempts": 1}, contents)
+    assert "ticket=parent" not in preview["text"] + preview["html"]
+    assert "ticket=first" not in preview["text"] + preview["html"]
     message, envelope = relay[0]
     assert message["Subject"] == "Welcome to Lesson Desk"
     assert str(message["From"]) == str(message["Reply-To"]) == application.config["MAIL_FROM"]
@@ -117,6 +119,12 @@ def test_new_parent_queues_once_and_welcome_includes_all_current_children(app, d
     assert database.onboarding_deliveries.count_documents({"state": "sent"}) == 1
     assert database.onboarding_deliveries.count_documents({"state": "skipped"}) == 2
     assert "https://unit-test.auth0.com/setup" not in str(list(database.onboarding_deliveries.find()))
+    history = database.email_notifications.find_one({"kind": "onboarding", "state": "sent"})
+    assert history["preview"]["redacted"]
+    assert "ticket=" not in str(history)
+    preview_path = f"/admin/email-notifications/{history['_id']}"
+    assert b"Private one-use setup links are hidden" in admin.get(preview_path).data
+    assert b"first.kid" in admin.get(preview_path + "/html").data
 
 
 def test_create_parent_with_children_sends_one_complete_welcome(app, database, users, relay, monkeypatch):

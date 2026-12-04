@@ -122,6 +122,15 @@ def post(client, path, **data):
     return client.post(path, data={"csrf_token": csrf(client), **data})
 
 
+@pytest.mark.parametrize("role", ["admin", "tutor", "parent", "student"])
+def test_main_navigation_links_have_distinct_icons(app, users, role):
+    page = sign_in(app, users[role]).get("/", follow_redirects=True).get_data(as_text=True)
+    sidebar = page.split('<nav aria-label="Main">', 1)[1].split("</nav>", 1)[0]
+    icons = re.findall(r'<span class="nav-icon">\s*(<svg.*?</svg>)\s*</span>', sidebar, re.S)
+    assert len(icons) == sidebar.count("<a ")
+    assert len(icons) == len(set(icons))
+
+
 def lesson_record(database, users, student, start, **overrides):
     lesson = {
         "_id": ObjectId(), "title": f"Lesson for {student}", "tutor_id": users["tutor"]["_id"],

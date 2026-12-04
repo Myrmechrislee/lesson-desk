@@ -13,16 +13,20 @@ from flask import Blueprint, abort, current_app, flash, g, redirect, render_temp
 from pymongo import ReturnDocument
 
 from .core import (
-    FINAL_STATUSES, Problem, atomic, boundary, date_field, db, email_field, int_field, local_datetime, lock_accounts,
+    FINAL_STATUSES, Problem, atomic, boundary, date_field, db, email_enabled, email_field, int_field, local_datetime, lock_accounts,
     day_label, money, now, object_id, people, requires, text_field, zone,
 )
 from .invoice_pdf import invoice_pdf
-from .email_notifications import sync_invoice, supersede_invoice
+from .email_notifications import invoice_key, message_preview, save_preview, sync_invoice, supersede_invoice
 
 bp = Blueprint("billing", __name__)
 INVOICE_STATUSES = {"unpaid": "Not paid", "paid": "Paid", "overdue": "Overdue"}
 INVOICE_LIST_FIELDS = {"pdf": 0, "lines": 0, "supplier": 0, "edit_history": 0}
 MAX_DELIVERY_ATTEMPTS = 3
+
+
+class InvoiceEmailDisabled(Exception):
+    pass
 
 
 def email_configuration_reason():
@@ -40,6 +44,8 @@ def delivery_reason(invoice):
         return "The email worker is sending this invoice."
     if state == "draft":
         return "Invoice updated. Choose Resend PDF when it is ready to email."
+    if state == "skipped":
+        return delivery.get("reason") or "The recipient disabled invoice emails."
     if state == "failed":
         return delivery.get("reason") or "Automatic delivery stopped after three attempts. An administrator must retry it."
     return email_configuration_reason() or delivery.get("reason") or "Waiting for the email worker to send this invoice."
@@ -441,10 +447,9 @@ def retry_delivery(invoice_id):
     return redirect(url_for("billing.index"), code=303)
 
 
-def send_invoice(invoice):
+def invoice_message(invoice):
     config = current_app.config
     sender = config["MAIL_FROM"].strip()
-    sender_address = parseaddr(sender)[1]
     website_url = config["APP_BASE_URL"] + "/invoices"
     download_url = f"{website_url}/{invoice['_id']}/pdf"
     message = EmailMessage()
@@ -469,6 +474,14 @@ def send_invoice(invoice):
     message.add_alternative(render_template(
         "email/invoice.html", invoice=invoice, website_url=website_url, download_url=download_url,
     ), subtype="html")
+    return message
+
+
+def send_invoice(invoice):
+    config = current_app.config
+    sender = config["MAIL_FROM"].strip()
+    sender_address = parseaddr(sender)[1]
+    message = invoice_message(invoice)
 
     context = ssl.create_default_context()
     host, port = config["SMTP_HOST"], config["SMTP_PORT"]
@@ -481,11 +494,16 @@ def send_invoice(invoice):
             connection.starttls(context=context)
         if config["SMTP_USERNAME"]:
             connection.login(config["SMTP_USERNAME"], config["SMTP_PASSWORD"])
+        if invoice.get("parent_id"):
+            parent = db().users.find_one({"_id": invoice["parent_id"], "active": True})
+            if parent and not email_enabled(parent, "invoices"):
+                raise InvoiceEmailDisabled()
         connection.send_message(message, from_addr=sender_address,
                                 to_addrs=[invoice["recipient"]["email"]])
     finally:
         # DATA acceptance determines delivery. A failed QUIT must not cause a resend.
         connection.close()
+    return message
 
 
 def deliver_next():
@@ -512,7 +530,7 @@ def deliver_next():
                   "delivery.lease_until": timestamp + timedelta(minutes=5)},
          "$inc": {"delivery.attempts": 1, "delivery.total_attempts": 1}},
         sort=[("delivery.next_at", 1)],
-        projection={"number": 1, "delivery": 1, "recipient": 1, "supplier": 1, "issued_at": 1,
+        projection={"number": 1, "delivery": 1, "recipient": 1, "supplier": 1, "parent_id": 1, "issued_at": 1,
                     "total_cents": 1, "currency": 1, "due_on": 1},
         return_document=ReturnDocument.AFTER,
     )
@@ -520,28 +538,38 @@ def deliver_next():
         return False
 
     unset = {"delivery.lease": "", "delivery.lease_until": ""}
-    try:
-        send_invoice(invoice)
-    except (OSError, smtplib.SMTPException, ValueError) as error:
-        attempts = invoice["delivery"]["attempts"]
-        delay = min(3600, 30 * (2 ** min(8, attempts - 1)))
-        stopped = attempts >= MAX_DELIVERY_ATTEMPTS
-        reason = email_error_reason(error)
-        update = {"delivery.state": "failed" if stopped else "queued", "delivery.reason": reason,
-                  "delivery.last_error": reason, "delivery.last_error_at": now()}
-        if stopped:
-            unset["delivery.next_at"] = ""
-        else:
-            update["delivery.next_at"] = now() + timedelta(seconds=delay)
-        current_app.logger.warning("Invoice %s delivery %s (%s).", invoice["number"],
-                                   "stopped" if stopped else "will retry", type(error).__name__)
+    parent = db().users.find_one({"_id": invoice.get("parent_id"), "active": True})
+    if parent and not email_enabled(parent, "invoices"):
+        update = {"delivery.state": "skipped", "delivery.reason": "The recipient disabled invoice emails in account settings."}
+        unset["delivery.next_at"] = ""
     else:
-        update = {"delivery.state": "sent", "delivery.sent_at": now()}
-        unset.update({"delivery.reason": "", "delivery.next_at": ""})
+        try:
+            message = send_invoice(invoice)
+        except InvoiceEmailDisabled:
+            update = {"delivery.state": "skipped", "delivery.reason": "The recipient disabled invoice emails in account settings."}
+            unset["delivery.next_at"] = ""
+        except (OSError, smtplib.SMTPException, ValueError) as error:
+            attempts = invoice["delivery"]["attempts"]
+            delay = min(3600, 30 * (2 ** min(8, attempts - 1)))
+            stopped = attempts >= MAX_DELIVERY_ATTEMPTS
+            reason = email_error_reason(error)
+            update = {"delivery.state": "failed" if stopped else "queued", "delivery.reason": reason,
+                      "delivery.last_error": reason, "delivery.last_error_at": now()}
+            if stopped:
+                unset["delivery.next_at"] = ""
+            else:
+                update["delivery.next_at"] = now() + timedelta(seconds=delay)
+            current_app.logger.warning("Invoice %s delivery %s (%s).", invoice["number"],
+                                       "stopped" if stopped else "will retry", type(error).__name__)
+        else:
+            update = {"delivery.state": "sent", "delivery.sent_at": now()}
+            unset.update({"delivery.reason": "", "delivery.next_at": ""})
     result = invoices.update_one(
         {"_id": invoice["_id"], "delivery.lease": lease},
         {"$set": update, "$unset": unset},
     )
     if result.matched_count:
         sync_invoice(invoices.find_one({"_id": invoice["_id"]}, {"number": 1, "delivery": 1, "recipient": 1, "issued_at": 1}))
+        if update["delivery.state"] == "sent":
+            save_preview(invoice_key(invoice), message_preview(message) if message else message_preview(invoice_message(invoice)))
     return True

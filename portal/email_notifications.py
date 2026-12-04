@@ -13,10 +13,10 @@ import secrets
 import smtplib
 import ssl
 
-from flask import Blueprint, current_app, render_template, request
+from flask import Blueprint, Response, abort, current_app, render_template, request
 from pymongo import ReturnDocument
 
-from .core import Problem, db, email_field, now, requires, stamp
+from .core import Problem, db, email_enabled, email_field, now, requires, stamp
 
 bp = Blueprint("email_notifications", __name__)
 MAX_ATTEMPTS = 3
@@ -25,6 +25,19 @@ PAGE_SIZE = 50
 
 class StaleHomeworkDelivery(Exception):
     pass
+
+
+def message_preview(message):
+    """Keep rendered bodies so later edits do not rewrite sent email history."""
+    plain = message.get_body(preferencelist=("plain",))
+    html = message.get_body(preferencelist=("html",))
+    return {"text": plain.get_content() if plain else "",
+            "html": html.get_content() if html else ""}
+
+
+def save_preview(notification_id, preview):
+    if preview:
+        db().email_notifications.update_one({"_id": notification_id}, {"$set": {"preview": preview}})
 
 
 def usable_email(user):
@@ -128,6 +141,9 @@ def reconcile_existing():
 
 
 def queue_homework(assignment, recipient, kind, *, session, submitted_at=None):
+    preference = "homework_assigned" if kind == "homework assigned" else "homework_submitted"
+    if not email_enabled(recipient, preference):
+        return
     address = usable_email(recipient)
     if not address:
         return
@@ -148,6 +164,9 @@ def homework_contents(job):
     address = usable_email(recipient)
     if not assignment or not address:
         return None
+    preference = "homework_assigned" if job["kind"] == "homework assigned" else "homework_submitted"
+    if not email_enabled(recipient, preference):
+        return None
     student = db().users.find_one({"_id": assignment["student_id"], "active": True}, {"name": 1, "parent_id": 1})
     if not student:
         return None
@@ -164,6 +183,14 @@ def homework_contents(job):
     body = (f"Hello {recipient['name']},\n\n{detail}\n\n"
             f"View homework: {current_app.config['APP_BASE_URL']}/homework/{assignment['_id']}\n")
     return address, job["subject"], body
+
+
+def homework_skip_reason(job):
+    recipient = db().users.find_one({"_id": job["recipient_id"]})
+    preference = "homework_assigned" if job["kind"] == "homework assigned" else "homework_submitted"
+    if recipient and not email_enabled(recipient, preference):
+        return "The recipient disabled this email in account settings."
+    return "Homework or recipient access changed before delivery."
 
 
 def send_homework(job, contents):
@@ -194,6 +221,7 @@ def send_homework(job, contents):
         connection.send_message(message, from_addr=parseaddr(sender)[1], to_addrs=[address])
     finally:
         connection.close()
+    return message
 
 
 def deliver_next_homework():
@@ -221,12 +249,12 @@ def deliver_next_homework():
     unset = {"lease": "", "lease_until": ""}
     contents = homework_contents(job)
     if not contents:
-        update = {"state": "skipped", "reason": "Homework or recipient access changed before delivery.", "next_at": None}
+        update = {"state": "skipped", "reason": homework_skip_reason(job), "next_at": None}
     else:
         try:
-            send_homework(job, contents)
+            message = send_homework(job, contents)
         except StaleHomeworkDelivery:
-            update = {"state": "skipped", "reason": "Homework or recipient access changed before delivery.", "next_at": None}
+            update = {"state": "skipped", "reason": homework_skip_reason(job), "next_at": None}
         except (OSError, smtplib.SMTPException, ValueError) as error:
             stopped = job["attempts"] >= MAX_ATTEMPTS
             update = {"state": "failed" if stopped else "queued", "reason": email_error_reason(error),
@@ -234,6 +262,7 @@ def deliver_next_homework():
             current_app.logger.warning("Homework email delivery %s (%s).", "stopped" if stopped else "will retry", type(error).__name__)
         else:
             update = {"state": "sent", "recipient": contents[0], "sent_at": now(), "reason": None, "next_at": None}
+            update["preview"] = message_preview(message) if message else {"text": contents[2], "html": ""}
     queue.update_one({"_id": job["_id"], "lease": lease}, {"$set": {**update, "updated_at": now()}, "$unset": unset})
     return True
 
@@ -255,3 +284,68 @@ def index():
     rows = list(collection.find(query).sort([("created_at", -1), ("_id", -1)]).skip((page - 1) * PAGE_SIZE).limit(PAGE_SIZE))
     return render_template("email_notifications.html", notifications=rows, selected=selected,
                            page=page, page_size=PAGE_SIZE, total=total)
+
+
+def preview_for(notice):
+    if notice.get("preview"):
+        return notice["preview"]
+    # Older sent messages have no saved body. Rebuilding one from changed
+    # accounts, lessons or invoices would misrepresent what was delivered.
+    if notice["state"] == "sent":
+        return None
+    if notice["kind"] == "invoice":
+        from .billing import invoice_message
+        invoice = db().invoices.find_one({"_id": notice.get("source_id")}, {"pdf": 0})
+        if invoice and invoice_key(invoice) == notice["_id"]:
+            return message_preview(invoice_message(invoice))
+    elif notice["kind"] in {"homework assigned", "homework submitted"}:
+        contents = homework_contents(notice)
+        if contents:
+            return {"text": contents[2], "html": ""}
+    elif notice["kind"] in {"lesson reminder", "weekly lessons"}:
+        from .lesson_reminders import current_message
+        job = db().lesson_reminder_deliveries.find_one({"_id": notice.get("source_id")})
+        contents = current_message(job, now()) if job else None
+        if contents:
+            return {"text": contents[2], "html": ""}
+    elif notice["kind"] == "onboarding":
+        from .onboarding import pending_preview
+        job = db().onboarding_deliveries.find_one({"_id": notice.get("source_id")})
+        if job:
+            return pending_preview(job)
+    return None
+
+
+def notification_id_value(value):
+    if value.startswith(("invoice:", "reminder:", "onboarding:")):
+        return value
+    from .core import object_id
+    try:
+        return object_id(value)
+    except Problem:
+        abort(404)
+
+
+@bp.get("/admin/email-notifications/<notification_id>")
+@requires("admin")
+def detail(notification_id):
+    notice = db().email_notifications.find_one({"_id": notification_id_value(notification_id)})
+    if not notice:
+        abort(404)
+    return render_template("email_notification_detail.html", notice=notice,
+                           preview=preview_for(notice))
+
+
+@bp.get("/admin/email-notifications/<notification_id>/html")
+@requires("admin")
+def preview_html(notification_id):
+    notice = db().email_notifications.find_one({"_id": notification_id_value(notification_id)})
+    if not notice:
+        abort(404)
+    preview = preview_for(notice)
+    if not preview or not preview.get("html"):
+        abort(404)
+    return Response(preview["html"], mimetype="text/html", headers={
+        "Cache-Control": "no-store",
+        "X-Content-Type-Options": "nosniff",
+    })

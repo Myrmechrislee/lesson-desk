@@ -106,6 +106,31 @@ def test_family_homework_documents_completion_and_marking(app, database, users):
     assert post(tutor, path + "/marked", files=pdf("must-wait.pdf")).status_code == 409
 
 
+def test_tutor_can_upload_and_submit_work_for_student(app, database, users):
+    tutor = sign_in(app, users["tutor"])
+    parent = sign_in(app, users["parent"])
+    assert assign(tutor, users["student"]["_id"]).status_code == 303
+    assignment = database.homework.find_one({})
+    path = f"/homework/{assignment['_id']}"
+    assert b"Upload work for Student" in tutor.get(path).data
+    assert post(sign_in(app, users["other_tutor"]), path + "/files", files=pdf()).status_code == 404
+    assert post(tutor, path + "/files", files=pdf("student-work.pdf")).status_code == 303
+    item = database.homework_photos.find_one({"kind": "submission"})
+    assert item["uploaded_by"] == users["tutor"]["_id"]
+    assert b"student-work.pdf" in parent.get(path).data
+    assert post(tutor, path + "/submit", action="submit").status_code == 303
+    saved = database.homework.find_one({"_id": assignment["_id"]})
+    assert saved["submission_source"] == "tutor" and saved["submitted_by"] == users["tutor"]["_id"]
+    assert database.email_notifications.count_documents({"kind": "homework submitted"}) == 0
+    assert b"submitted by the tutor" in parent.get(path).data
+    assert post(tutor, path + "/marked", grade="Complete").status_code == 303
+    assert post(parent, path + "/files", files=pdf("family-work.pdf")).status_code == 303
+    family_file = database.homework_photos.find_one({"filename": "family-work.pdf"})
+    assert post(tutor, f"{path}/files/{family_file['_id']}/delete").status_code == 403
+    assert post(tutor, f"{path}/files/{item['_id']}/delete").status_code == 303
+    assert database.homework_photos.find_one({"_id": item["_id"]}) is None
+
+
 def test_homework_access_tracks_current_parent_and_isolates_files(app, database, users):
     tutor = sign_in(app, users["tutor"])
     parent = sign_in(app, users["parent"])

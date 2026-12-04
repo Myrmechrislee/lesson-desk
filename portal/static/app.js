@@ -178,6 +178,7 @@ if (bookingForm) {
   const start = bookingForm.querySelector("[data-booking-start]");
   const duration = bookingForm.querySelector("[data-booking-duration]");
   const day = bookingForm.querySelector("[data-booking-day]");
+  const refresh = bookingForm.querySelector("[data-booking-refresh]");
   const calendar = bookingForm.querySelector("[data-booking-calendar]");
   const slots = bookingForm.querySelector("[data-booking-slots]");
   const validation = bookingForm.querySelector("[data-booking-validation]");
@@ -225,7 +226,7 @@ if (bookingForm) {
     validation.textContent = "Checking student and tutor availability…";
     start.setCustomValidity("Wait for availability to be checked.");
     try {
-      const response = await fetch(bookingForm.dataset.availabilityUrl + "?" + params, { signal: controller.signal });
+      const response = await fetch(bookingForm.dataset.availabilityUrl + "?" + params, { signal: controller.signal, cache: "no-store" });
       if (!response.ok) throw new Error("Availability check failed");
       const snapshot = await response.json();
       showHours("[data-tutor-hours]", snapshot.tutor);
@@ -279,6 +280,10 @@ if (bookingForm) {
     start.value = slots.value;
     start.dispatchEvent(new Event("change", { bubbles: true }));
     scheduleCheck();
+  });
+  refresh.addEventListener("click", () => {
+    clearTimeout(timer);
+    check();
   });
   filterTopics();
   check();

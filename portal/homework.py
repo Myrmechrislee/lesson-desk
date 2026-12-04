@@ -15,7 +15,7 @@ from .lessons import enrollment_for, tutor_students
 from .uploads import FILE_ACCEPT, selected_uploads
 
 bp = Blueprint("homework", __name__)
-PHOTO_FIELDS = {"created_at": 1, "homework_id": 1, "kind": 1, "filename": 1, "mimetype": 1}
+PHOTO_FIELDS = {"created_at": 1, "homework_id": 1, "kind": 1, "filename": 1, "mimetype": 1, "uploaded_by": 1}
 
 
 def attachment_query(homework_id, kind="submission"):
@@ -177,7 +177,7 @@ def detail(homework_id):
 
 @bp.post("/homework/<homework_id>/photos")
 @bp.post("/homework/<homework_id>/files")
-@requires("student", "parent")
+@requires("student", "parent", "tutor")
 def upload(homework_id):
     assignment = get_assignment(homework_id)
     contents = selected_uploads("files", "photos")
@@ -193,11 +193,12 @@ def upload(homework_id):
 
 
 @bp.post("/homework/<homework_id>/submit")
-@requires("student", "parent")
+@requires("student", "parent", "tutor")
 def submit(homework_id):
     assignment = get_assignment(homework_id)
     notes = text_field(request.form, "submission_notes", "homework notes", limit=4000)
     action = request.form.get("action", "submit")
+    source = "tutor" if g.user["role"] == "tutor" else "family"
     if action not in {"save", "submit"}:
         raise Problem("Choose whether to save notes or submit completed homework.")
 
@@ -209,17 +210,17 @@ def submit(homework_id):
             raise Problem("Upload your work or write homework notes before submitting.")
         update = {"$set": {"submission_notes": notes, "submitted_by": g.user["_id"]}}
         new_submission = action == "submit" and (
-            not current.get("submitted_at") or current.get("submission_source") != "family"
+            not current.get("submitted_at") or current.get("submission_source") != source
             or current.get("submission_notes") != notes
         )
         if action == "submit":
             submitted_at = now() if new_submission else current["submitted_at"]
             update["$set"]["submitted_at"] = submitted_at
-            update["$set"]["submission_source"] = "family"
+            update["$set"]["submission_source"] = source
         else:
             update["$unset"] = {"submitted_at": "", "submission_source": ""}
         db().homework.update_one({"_id": current["_id"]}, update, session=transaction)
-        if new_submission:
+        if new_submission and source == "family":
             tutor = db().users.find_one({"_id": current["tutor_id"], "role": "tutor", "active": True}, session=transaction)
             student = db().users.find_one({"_id": current["student_id"]}, {"name": 1}, session=transaction)
             notify_homework(current, [tutor],
@@ -262,13 +263,19 @@ def return_marked(homework_id):
 
 @bp.post("/homework/<homework_id>/photos/<photo_id>/delete")
 @bp.post("/homework/<homework_id>/files/<photo_id>/delete")
-@requires("student", "parent")
+@requires("student", "parent", "tutor")
 def delete_file(homework_id, photo_id):
     assignment = get_assignment(homework_id)
     item_id = object_id(photo_id)
 
     def remove(transaction):
         current = lock_assignment(assignment, transaction)
+        if g.user["role"] == "tutor":
+            item = db().homework_photos.find_one({
+                "_id": item_id, **attachment_query(current["_id"]),
+            }, {"uploaded_by": 1}, session=transaction)
+            if item and item.get("uploaded_by") != g.user["_id"]:
+                abort(403)
         result = db().homework_photos.delete_one({
             "_id": item_id, **attachment_query(current["_id"]),
         }, session=transaction)

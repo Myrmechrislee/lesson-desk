@@ -24,4 +24,15 @@
     <div class="form-actions"><button class="button primary">Save preferences</button></div>
   </form>
 </section>
+{% if email_choices %}
+<section class="panel form-panel narrow settings-email">
+  <h2>Email notifications</h2>
+  <p class="meta">Choose which emails you want to receive. Changes also apply to emails waiting to be sent. In-app notifications stay available.</p>
+  <form method="post" action="{{ url_for('settings.save_email') }}" class="form-stack">
+    {{ csrf() }}
+    {% for key, label, enabled in email_choices %}<label class="check"><input type="checkbox" name="{{ key }}" value="yes"{% if enabled %} checked{% endif %}> {{ label }}</label>{% endfor %}
+    <div class="form-actions"><button class="button primary">Save email preferences</button></div>
+  </form>
+</section>
+{% endif %}
 {% endblock %}

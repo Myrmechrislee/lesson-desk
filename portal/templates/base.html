@@ -22,8 +22,8 @@
   {% set role = g.user.role %}
   {% set endpoint = request.endpoint or '' %}
   {% set nav = {
-    'admin': [('accounts.index', 'Accounts', 'accounts'), ('accounts.students', 'Students & topics', 'links'), ('lessons.index', 'Lessons', 'lessons'), ('lessons.availability', 'Availability', 'availability'), ('announcements.index', 'Announcements', 'announcements'), ('email_notifications.index', 'Email notifications', 'invoices')],
-    'tutor': [('lessons.index', 'Lessons', 'lessons'), ('lessons.availability', 'Availability', 'availability'), ('homework.index', 'Homework', 'homework'), ('announcements.index', 'Announcements', 'announcements'), ('billing.index', 'Invoices', 'invoices'), ('billing.profile', 'Billing profile', 'profile')],
+    'admin': [('accounts.index', 'Accounts', 'accounts'), ('accounts.students', 'Students & topics', 'links'), ('lessons.index', 'Lessons', 'lessons'), ('lessons.availability', 'Availability', 'availability'), ('announcements.index', 'Announcements', 'announcements'), ('email_notifications.index', 'Email notifications', 'email')],
+    'tutor': [('lessons.index', 'Lessons', 'lessons'), ('lessons.availability', 'Availability', 'availability'), ('homework.index', 'Homework', 'homework'), ('announcements.index', 'Announcements', 'announcements'), ('billing.index', 'Invoices', 'invoices'), ('billing.profile', 'Billing profile', 'billing_profile')],
     'parent': [('lessons.index', 'Lessons & feedback', 'lessons'), ('lessons.availability', 'Availability', 'availability'), ('homework.index', 'Homework', 'homework'), ('announcements.index', 'Announcements', 'announcements'), ('billing.index', 'Invoices', 'invoices')],
     'student': [('homework.index', 'Homework', 'homework'), ('lessons.index', 'Lessons & feedback', 'lessons'), ('announcements.index', 'Announcements', 'announcements')]
   }[role] %}
@@ -31,8 +31,8 @@
      'accounts' if request.blueprint == 'accounts' else
      'availability' if endpoint == 'lessons.availability' else
      'lessons' if request.blueprint == 'calls' else
-     'profile' if endpoint == 'billing.profile' else
-     'invoices' if request.blueprint == 'email_notifications' else
+     'billing_profile' if endpoint == 'billing.profile' else
+     'email' if request.blueprint == 'email_notifications' else
      'invoices' if request.blueprint == 'billing' else request.blueprint %}
   {% from 'ui.html' import tab_icon %}
   {% set tabs = [('lessons.index', 'Lessons', 'lessons'), ('accounts.index', 'Accounts', 'accounts'), ('lessons.availability', 'Availability', 'availability'), ('comments.notifications', 'Alerts', 'comments')] if role == 'admin' else
@@ -51,25 +51,25 @@
   <dialog class="mobile-menu" id="mobile-menu" data-mobile-menu aria-labelledby="mobile-menu-title">
     <div class="mobile-menu-heading"><div><h2 id="mobile-menu-title">{{ g.user.name }}</h2><p>{{ role|capitalize }}</p></div><button type="button" class="button secondary" data-mobile-menu-close aria-label="Close menu">Done</button></div>
     <nav aria-label="More pages">
-      {% for link, label, icon in nav %}<a href="{{ url_for(link) }}"{% if section == icon %} aria-current="page"{% endif %}>{{ label }}{% if icon == 'announcements' and unread_announcement_count %}<span class="nav-badge" data-announcement-count>{{ unread_announcement_count }}</span>{% endif %}</a>{% endfor %}
-      {% if role in ['tutor', 'parent', 'student'] %}<a href="{{ url_for('planning.index') }}"{% if request.blueprint == 'planning' %} aria-current="page"{% endif %}>Course plans</a><a href="{{ url_for('calendar.index') }}"{% if request.blueprint == 'calendar' %} aria-current="page"{% endif %}>Calendar subscription</a>{% endif %}
-      <a href="{{ url_for('settings.index') }}"{% if request.blueprint == 'settings' %} aria-current="page"{% endif %}>Settings</a>
+      {% for link, label, icon in nav %}<a href="{{ url_for(link) }}"{% if section == icon %} aria-current="page"{% endif %}>{{ tab_icon(icon) }}{{ label }}{% if icon == 'announcements' and unread_announcement_count %}<span class="nav-badge" data-announcement-count>{{ unread_announcement_count }}</span>{% endif %}</a>{% endfor %}
+      {% if role in ['tutor', 'parent', 'student'] %}<a href="{{ url_for('planning.index') }}"{% if request.blueprint == 'planning' %} aria-current="page"{% endif %}>{{ tab_icon('planning') }}Course plans</a><a href="{{ url_for('calendar.index') }}"{% if request.blueprint == 'calendar' %} aria-current="page"{% endif %}>{{ tab_icon('calendar') }}Calendar subscription</a>{% endif %}
+      <a href="{{ url_for('settings.index') }}"{% if request.blueprint == 'settings' %} aria-current="page"{% endif %}>{{ tab_icon('settings') }}Settings</a>
     </nav>
     <form method="post" action="{{ url_for('accounts.logout') }}"><input type="hidden" name="csrf_token" value="{{ csrf_token() }}"><button type="submit" class="button danger">Sign out</button></form>
   </dialog>
   <aside class="sidebar">
     <a class="brand" href="{{ url_for('home') }}"><span class="brand-mark" aria-hidden="true"></span>Lesson Desk</a>
     <nav aria-label="Main">
-      <a href="{{ url_for('comments.notifications') }}" {% if request.blueprint == 'comments' %}aria-current="page"{% endif %}>Notifications {% if unread_notification_count %}<span class="nav-badge" aria-label="{{ unread_notification_count }} unread notifications">{{ unread_notification_count }}</span>{% endif %}</a>
+      <a href="{{ url_for('comments.notifications') }}" {% if request.blueprint == 'comments' %}aria-current="page"{% endif %}><span class="nav-icon">{{ tab_icon('comments') }}</span>Notifications {% if unread_notification_count %}<span class="nav-badge" aria-label="{{ unread_notification_count }} unread notifications">{{ unread_notification_count }}</span>{% endif %}</a>
       {% for link, label, icon in nav %}
         <a href="{{ url_for(link) }}" {% if section == icon %}aria-current="page"{% endif %}>
-          <span class="nav-icon icon-{{ icon }}" aria-hidden="true"></span>{{ label }}
+          <span class="nav-icon">{{ tab_icon(icon) }}</span>{{ label }}
           {% if icon == 'announcements' and unread_announcement_count %}<span class="nav-badge" data-announcement-count aria-label="{{ unread_announcement_count }} unread announcements">{{ unread_announcement_count }}</span>{% endif %}
         </a>
       {% endfor %}
-      {% if role in ['tutor', 'parent', 'student'] %}<a href="{{ url_for('calendar.index') }}" {% if request.blueprint == 'calendar' %}aria-current="page"{% endif %}><span class="nav-icon icon-lessons" aria-hidden="true"></span>Calendar subscription</a>{% endif %}
-      {% if role in ['tutor', 'parent', 'student'] %}<a href="{{ url_for('planning.index') }}" {% if request.blueprint == 'planning' %}aria-current="page"{% endif %}>Course plans</a>{% endif %}
-      <a href="{{ url_for('settings.index') }}" {% if request.blueprint == 'settings' %}aria-current="page"{% endif %}>Settings</a>
+      {% if role in ['tutor', 'parent', 'student'] %}<a href="{{ url_for('calendar.index') }}" {% if request.blueprint == 'calendar' %}aria-current="page"{% endif %}><span class="nav-icon">{{ tab_icon('calendar') }}</span>Calendar subscription</a>{% endif %}
+      {% if role in ['tutor', 'parent', 'student'] %}<a href="{{ url_for('planning.index') }}" {% if request.blueprint == 'planning' %}aria-current="page"{% endif %}><span class="nav-icon">{{ tab_icon('planning') }}</span>Course plans</a>{% endif %}
+      <a href="{{ url_for('settings.index') }}" {% if request.blueprint == 'settings' %}aria-current="page"{% endif %}><span class="nav-icon">{{ tab_icon('settings') }}</span>Settings</a>
     </nav>
     <div class="account">
       <div class="account-line">

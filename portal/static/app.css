@@ -51,6 +51,9 @@
 .announcement-attachments li { margin: .55rem 0; overflow-wrap: anywhere; }
 .attachment-list { border: 1px solid var(--line); border-radius: 8px; padding: .8rem 1rem; }
 .booking-availability { border: 1px solid var(--line); background: var(--mist); border-radius: 12px; padding: 1.2rem; display: grid; gap: 1rem; }
+.booking-day-controls { display: flex; align-items: end; gap: .75rem; flex-wrap: wrap; }
+.booking-day-controls label { flex: 1 1 190px; }
+.booking-day-controls button { flex: 0 0 auto; }
 .availability-comparison { display: grid; grid-template-columns: repeat(2, minmax(0, 1fr)); gap: 1rem; }
 .availability-comparison p { font-size: .88rem; margin: .4rem 0 0; }
 .booking-invalid { color: #9b3926; font-weight: 600; }
@@ -62,6 +65,13 @@
 .topic-editor form { margin-top: .8rem; }
 .delivery-cell { min-width: 220px; max-width: 360px; overflow-wrap: anywhere; }
 .delivery-cell small { margin: .3rem 0; }
+.email-preview-meta { display: grid; gap: .45rem; margin: 0 0 1.5rem; }
+.email-preview-meta div { display: grid; grid-template-columns: 5rem minmax(0, 1fr); gap: .6rem; }
+.email-preview-meta dt { color: var(--muted); }
+.email-preview-meta dd { margin: 0; overflow-wrap: anywhere; }
+.email-preview-frame { display: block; width: 100%; height: 600px; margin: .7rem 0 1.5rem; border: 1px solid var(--line); border-radius: 8px; background: white; }
+.email-preview-text { overflow: auto; white-space: pre-wrap; overflow-wrap: anywhere; padding: 1rem; border: 1px solid var(--line); border-radius: 8px; background: var(--mist); }
+.settings-email { margin-top: 1rem; }
 @media (max-width: 600px) { .availability-comparison { grid-template-columns: 1fr; } .announcement-banner { align-items: start; } }
 body { margin: 0; min-height: 100vh; }
 a { color: var(--green); }
@@ -150,24 +160,15 @@ small { display: block; }
 .sidebar nav a:hover { background: #315848; }
 .sidebar :focus-visible { outline-color: #d8e5cc; }
 .nav-icon {
-  width: 15px;
-  height: 15px;
-  display: inline-block;
-  border: 1.4px solid currentColor;
-  border-radius: 3px;
-  position: relative;
+  width: 18px;
+  height: 18px;
+  display: inline-flex;
+  align-items: center;
+  justify-content: center;
   opacity: .88;
   flex: 0 0 auto;
 }
-.nav-icon::after { content: ""; position: absolute; }
-.icon-lessons::after { inset: 3px 0 auto; border-top: 1px solid currentColor; }
-.icon-availability { border-radius: 50%; }
-.icon-availability::after { width: 3px; height: 4px; top: 2px; left: 5px; border-left: 1px solid; border-bottom: 1px solid; }
-.icon-homework::after, .icon-invoices::after { left: 3px; right: 3px; top: 4px; height: 2px; border-block: 1px solid; }
-.icon-profile { border-radius: 50%; }
-.icon-profile::after, .icon-accounts::after { inset: 3px; border: 1px solid; border-radius: 50%; }
-.icon-links { transform: rotate(45deg); border-radius: 6px; }
-.icon-links::after { inset: 3px; border: 1px solid; border-radius: 4px; }
+.nav-icon svg { width: 18px; height: 18px; fill: none; stroke: currentColor; stroke-width: 1.7; stroke-linecap: round; stroke-linejoin: round; }
 .account { margin-top: auto; padding: 1.1rem .45rem 0; border-top: 1px solid #47665a; }
 .account-line { display: flex; align-items: center; gap: .65rem; }
 .account-line div { min-width: 0; overflow-wrap: anywhere; }
@@ -505,7 +506,6 @@ td small { margin-top: .12rem; }
 .availability-layout .calendar-editor select { width: 100%; text-overflow: ellipsis; }
 .announcement-head { padding: 0 0 1rem; align-items: flex-start; }
 .announcement-head small { margin-top: .35rem; }
-.icon-announcements::after { inset: 3px 2px; border-block: 1px solid; }
 .homework-grade { font-size: 1.25rem; font-weight: 700; }
 .calendar-slot span { white-space: normal; }
 @media (max-width: 650px) {
@@ -562,6 +562,7 @@ td small { margin-top: .12rem; }
   .mobile-menu-heading p { color: var(--muted); margin: .25rem 0 0; font-size: .875rem; }
   .mobile-menu nav { margin-bottom: 1rem; border: 1px solid var(--line); border-radius: 14px; overflow: hidden; }
   .mobile-menu nav a { display: flex; align-items: center; min-height: 48px; gap: .5rem; padding: .75rem 1rem; border-bottom: 1px solid var(--line); text-decoration: none; }
+  .mobile-menu nav a svg { width: 20px; height: 20px; flex: 0 0 auto; fill: none; stroke: currentColor; stroke-width: 1.7; stroke-linecap: round; stroke-linejoin: round; }
   .mobile-menu nav a:last-child { border-bottom: 0; }
   .mobile-menu nav a[aria-current="page"] { background: var(--mist); font-weight: 700; }
   .signed-in .workspace { padding: 1.4rem max(1rem, env(safe-area-inset-right)) calc(6rem + env(safe-area-inset-bottom)) max(1rem, env(safe-area-inset-left)); }

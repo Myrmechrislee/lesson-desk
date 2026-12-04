@@ -12,10 +12,14 @@ from pymongo import ReturnDocument
 
 from .billing import email_configuration_reason, email_error_reason
 from .calendar_feed import account_scope
-from .core import Problem, boundary, db, email_field, now, people, stamp, zone
-from .email_notifications import sync_reminder
+from .core import Problem, boundary, db, email_enabled, email_field, now, people, stamp, zone
+from .email_notifications import message_preview, save_preview, sync_reminder
 
 MAX_ATTEMPTS = 3
+
+
+class ReminderDisabled(Exception):
+    pass
 
 
 def weekly_window(timestamp):
@@ -46,6 +50,8 @@ def enqueue_reminders(timestamp=None):
     due = list(db().lessons.find({"status": "scheduled", "start_at": {"$gt": timestamp, "$lte": timestamp + timedelta(hours=24)}}))
     queue = db().lesson_reminder_deliveries
     for user in recipients(due):
+        if not email_enabled(user, "daily_lessons"):
+            continue
         allowed = {row["_id"] for row in db().lessons.find({**account_scope(user), "_id": {"$in": [lesson["_id"] for lesson in due]}}, {"_id": 1})}
         for lesson in due:
             if lesson["_id"] not in allowed:
@@ -62,6 +68,8 @@ def enqueue_reminders(timestamp=None):
         start, end = window
         upcoming = list(db().lessons.find({"status": "scheduled", "start_at": {"$gte": boundary(start), "$lt": boundary(end)}}))
         for user in recipients(upcoming):
+            if not email_enabled(user, "weekly_lessons"):
+                continue
             queue.update_one({"_id": f"week:{start}:{user['_id']}"}, {"$setOnInsert": {
                 "kind": "week", "user_id": user["_id"], "week_start": start.isoformat(), "week_end": end.isoformat(),
                 "recipient": user["email"], "state": "queued", "attempts": 0, "next_at": timestamp, "created_at": timestamp,
@@ -72,6 +80,8 @@ def enqueue_reminders(timestamp=None):
 def current_message(job, timestamp):
     user = db().users.find_one({"_id": job["user_id"], "active": True, "role": {"$in": ["tutor", "parent", "student"]}})
     if not user:
+        return None
+    if not email_enabled(user, "daily_lessons" if job["kind"] == "lesson" else "weekly_lessons"):
         return None
     try:
         address = email_field(user)
@@ -119,9 +129,14 @@ def send_reminder(job, contents):
             connection.starttls(context=context)
         if config["SMTP_USERNAME"]:
             connection.login(config["SMTP_USERNAME"], config["SMTP_PASSWORD"])
+        current_user = db().users.find_one({"_id": job["user_id"], "active": True})
+        preference = "daily_lessons" if job["kind"] == "lesson" else "weekly_lessons"
+        if not current_user or not email_enabled(current_user, preference):
+            raise ReminderDisabled()
         connection.send_message(message, to_addrs=[address])
     finally:
         connection.close()
+    return message
 
 
 def deliver_next_reminder():
@@ -142,10 +157,17 @@ def deliver_next_reminder():
     unset = {"lease": "", "lease_until": ""}
     contents = current_message(job, timestamp)
     if not contents:
-        update = {"state": "skipped", "reason": "The lesson or account changed, or this reminder expired."}
+        user = db().users.find_one({"_id": job["user_id"]})
+        preference = "daily_lessons" if job["kind"] == "lesson" else "weekly_lessons"
+        reason = ("The recipient disabled this reminder in account settings."
+                  if user and not email_enabled(user, preference) else
+                  "The lesson or account changed, or this reminder expired.")
+        update = {"state": "skipped", "reason": reason}
     else:
         try:
-            send_reminder(job, contents)
+            message = send_reminder(job, contents)
+        except ReminderDisabled:
+            update = {"state": "skipped", "reason": "Email disabled in account settings."}
         except (OSError, smtplib.SMTPException, ValueError) as error:
             stopped = job["attempts"] >= MAX_ATTEMPTS
             update = {"state": "failed" if stopped else "queued", "reason": email_error_reason(error), "last_error_at": now()}
@@ -158,4 +180,6 @@ def deliver_next_reminder():
     result = queue.update_one({"_id": job["_id"], "lease": lease}, {"$set": update, "$unset": unset})
     if result.matched_count:
         sync_reminder(queue.find_one({"_id": job["_id"]}))
+        if update["state"] == "sent":
+            save_preview(f"reminder:{job['_id']}", message_preview(message) if message else {"text": contents[2], "html": ""})
     return True

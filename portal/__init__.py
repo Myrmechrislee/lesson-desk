@@ -158,6 +158,9 @@ def create_app(config=None):
             "'sha256-OCf+kv5Asiwp++8PIevKBYSgnNLNUZvxAp4a7wMLuKA='; "
         ) if request.endpoint == "whiteboard.board" else ""
         response.headers["Content-Security-Policy"] = (
+            "default-src 'none'; style-src 'unsafe-inline'; img-src 'none'; form-action 'none'; "
+            "base-uri 'none'; frame-ancestors 'self'"
+            if request.endpoint == "email_notifications.preview_html" else
             "default-src 'self'; img-src 'self' data: blob:; media-src 'self' blob:; object-src 'none'; base-uri 'self'; "
             + mathjax_styles + f"form-action 'self' {app.config['AUTH0_ORIGIN']}; frame-ancestors 'none'"
         )

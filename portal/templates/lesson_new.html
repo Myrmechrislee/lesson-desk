@@ -37,7 +37,7 @@
     </div>
     <section class="booking-availability" aria-label="Student and tutor availability" data-booking-calendar hidden>
       <h2>{{ 'Saved availability (optional for admin bookings)' if is_admin else 'Find a time that works for both' }}</h2>
-      <label>View availability on<input type="date" value="{{ default_day }}" data-booking-day></label>
+      <div class="booking-day-controls"><label>View availability on<input type="date" value="{{ default_day }}" data-booking-day></label><button type="button" class="button secondary compact" data-booking-refresh>Refresh availability</button></div>
       <div class="availability-comparison">
         <div><strong>Tutor availability</strong><p data-tutor-hours></p></div>
         <div><strong>Selected student's availability</strong><p data-parent-hours></p></div>

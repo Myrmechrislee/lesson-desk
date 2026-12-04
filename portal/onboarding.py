@@ -12,9 +12,44 @@ from pymongo import ReturnDocument
 
 from .billing import email_configuration_reason, email_error_reason
 from .core import Problem, db, email_field, now
-from .email_notifications import sync_onboarding
+from .email_notifications import save_preview, sync_onboarding
 
 MAX_ATTEMPTS = 3
+
+
+def onboarding_links(origin):
+    return {name: origin + path for name, path in {
+        "login": "/login", "availability": "/availability", "lessons": "/lessons",
+        "course_plans": "/course-plans", "homework": "/homework", "invoices": "/invoices",
+    }.items()}
+
+
+def safe_preview(contents):
+    """Render the actual email template without retaining one-use Auth0 URLs."""
+    placeholder = "#setup-link-hidden"
+    safe = {**contents, "setup_url": placeholder if contents.get("setup_url") else None,
+            "students": [{**student, "setup_url": placeholder if student.get("setup_url") else None}
+                         for student in contents["students"]]}
+    return {
+        "text": render_template("email/onboarding.txt", **safe).replace(placeholder, "[private setup link hidden]"),
+        "html": render_template("email/onboarding.html", **safe),
+        "redacted": True,
+    }
+
+
+def pending_preview(job):
+    parent = db().users.find_one({"_id": job["parent_id"], "role": "parent", "active": True})
+    if not parent:
+        return None
+    query = {"parent_id": parent["_id"], "role": "student", "active": True}
+    if job.get("student_id"):
+        query["_id"] = job["student_id"]
+    students = [{**student, "setup_url": "#setup-link-hidden"}
+                for student in db().users.find(query).sort("name", 1)]
+    return safe_preview({"parent": parent, "students": students,
+                         "setup_url": "#setup-link-hidden" if not job.get("student_id") and not job.get("existing_account") else None,
+                         "student_access_only": bool(job.get("student_id")),
+                         "links": onboarding_links(current_app.config["APP_BASE_URL"])})
 
 
 def enqueue_onboarding(parent_id, *, existing_account=False, student_id=None, transaction=None):
@@ -61,14 +96,10 @@ def onboarding_contents(job):
         if student.get("username_sync_pending"):
             raise Problem("Finish saving the student's pending username before sending their setup email.", 409)
         student["setup_url"] = management.setup_link(student["auth0_sub"])
-    origin = current_app.config["APP_BASE_URL"]
     return {
         "parent": parent, "students": students, "setup_url": setup_url,
         "student_access_only": bool(job.get("student_id")),
-        "links": {name: origin + path for name, path in {
-            "login": "/login", "availability": "/availability", "lessons": "/lessons",
-            "course_plans": "/course-plans", "homework": "/homework", "invoices": "/invoices",
-        }.items()},
+        "links": onboarding_links(current_app.config["APP_BASE_URL"]),
     }
 
 
@@ -113,6 +144,7 @@ def send_onboarding(job, contents):
         connection.send_message(message, from_addr=parseaddr(sender)[1], to_addrs=[address])
     finally:
         connection.close()
+    return safe_preview(contents)
 
 
 def deliver_next_onboarding():
@@ -137,7 +169,7 @@ def deliver_next_onboarding():
     try:
         contents = onboarding_contents(job)
         if contents:
-            send_onboarding(job, contents)
+            preview = send_onboarding(job, contents)
     except (Problem, OSError, smtplib.SMTPException, ValueError) as error:
         stopped = job["attempts"] >= MAX_ATTEMPTS
         reason = error.message if isinstance(error, Problem) else email_error_reason(error)
@@ -157,4 +189,6 @@ def deliver_next_onboarding():
     result = queue.update_one({"_id": job["_id"], "lease": lease}, {"$set": update, "$unset": unset})
     if result.matched_count:
         sync_onboarding(queue.find_one({"_id": job["_id"]}))
+        if update["state"] == "sent":
+            save_preview(f"onboarding:{job['_id']}", preview or safe_preview(contents))
     return True

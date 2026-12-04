@@ -19,7 +19,7 @@
       <tbody>
         {% for notice in notifications %}
         <tr>
-          <td><strong>{{ notice.subject }}</strong>{% if notice.reason %}<small>{{ notice.reason }}</small>{% endif %}</td>
+          <td><a href="{{ url_for('email_notifications.detail', notification_id=notice._id) }}"><strong>{{ notice.subject }}</strong></a>{% if notice.reason %}<small>{{ notice.reason }}</small>{% endif %}</td>
           <td>{{ notice.recipient or 'Recipient no longer available' }}</td>
           <td>{{ notice.kind|capitalize }}</td>
           <td><span class="pill {{ notice.state }}">{{ 'Pending' if notice.state == 'queued' else notice.state|capitalize }}</span>{% if notice.state in ['queued', 'sending', 'failed'] and notice.attempts %}<small>{{ notice.attempts }} of 3 attempts</small>{% endif %}</td>

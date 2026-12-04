@@ -122,6 +122,46 @@ def test_weekly_summary_uses_sunday_evening_in_app_timezone_and_sends_once(app, 
         assert len(sent) == 3 and all("coming week" in contents[1] for _, contents in sent)
 
 
+def test_daily_reminder_opt_out_before_queue_and_after_queue(app, database, users, monkeypatch):
+    configure_mail(app)
+    lesson_record(database, users, "student", now() + timedelta(hours=2))
+    parent = sign_in(app, users["parent"])
+    student = sign_in(app, users["student"])
+    assert post(parent, "/settings/email", weekly_lessons="yes", invoices="yes", homework_assigned="yes").status_code == 303
+    sent = []
+    monkeypatch.setattr("portal.lesson_reminders.send_reminder", lambda job, contents: sent.append(contents))
+    with app.app_context():
+        enqueue_reminders()
+    assert database.lesson_reminder_deliveries.count_documents({"kind": "lesson"}) == 2
+    assert post(student, "/settings/email", weekly_lessons="yes", homework_assigned="yes").status_code == 303
+    with app.app_context():
+        while deliver_next_reminder():
+            pass
+    assert [contents[0] for contents in sent] == [users["tutor"]["email"]]
+    assert database.lesson_reminder_deliveries.count_documents({"kind": "lesson", "state": "skipped"}) == 1
+
+
+def test_weekly_reminder_opt_out_is_separate_from_daily(app, database, users, monkeypatch):
+    configure_mail(app)
+    sunday_evening = datetime(2026, 11, 15, 10, 0, tzinfo=timezone.utc)
+    lesson_record(database, users, "student", sunday_evening + timedelta(days=2))
+    parent = sign_in(app, users["parent"])
+    student = sign_in(app, users["student"])
+    assert post(parent, "/settings/email", daily_lessons="yes", invoices="yes", homework_assigned="yes").status_code == 303
+    monkeypatch.setattr("portal.lesson_reminders.now", lambda: sunday_evening)
+    sent = []
+    monkeypatch.setattr("portal.lesson_reminders.send_reminder", lambda job, contents: sent.append(contents))
+    with app.app_context():
+        enqueue_reminders(sunday_evening)
+    assert database.lesson_reminder_deliveries.count_documents({"kind": "week"}) == 2
+    assert post(student, "/settings/email", daily_lessons="yes", homework_assigned="yes").status_code == 303
+    with app.app_context():
+        while deliver_next_reminder():
+            pass
+    assert [contents[0] for contents in sent] == [users["tutor"]["email"]]
+    assert database.lesson_reminder_deliveries.count_documents({"kind": "week", "state": "skipped"}) == 1
+
+
 def test_reminder_missing_configuration_and_retry_limit(app, database, users, monkeypatch):
     lesson_record(database, users, "student", now() + timedelta(hours=2))
     app.config.update(SMTP_HOST="", MAIL_FROM="")

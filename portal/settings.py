@@ -3,9 +3,22 @@ from zoneinfo import available_timezones
 
 from flask import Blueprint, flash, g, redirect, render_template, request, url_for
 
-from .core import Problem, ROLES, db, preferences, requires, zone
+from .core import Problem, ROLES, db, email_enabled, preferences, requires, zone
 
 bp = Blueprint("settings", __name__)
+EMAIL_CHOICES = {
+    "tutor": (("weekly_lessons", "Weekly lesson summaries"),
+              ("daily_lessons", "Daily lesson reminders"),
+              ("homework_submitted", "Homework submissions")),
+    "parent": (("weekly_lessons", "Weekly lesson summaries"),
+               ("daily_lessons", "Daily lesson reminders"),
+               ("invoices", "Invoices"),
+               ("homework_assigned", "Homework assignments")),
+    "student": (("weekly_lessons", "Weekly lesson summaries"),
+                ("daily_lessons", "Daily lesson reminders"),
+                ("homework_assigned", "Homework assignments")),
+    "admin": (),
+}
 
 
 def timezone_field(form):
@@ -30,7 +43,22 @@ def index():
         return redirect(url_for("settings.index"), code=303)
     return render_template("settings.html", timezones=sorted(available_timezones()),
                            selected_timezone=zone().key,
-                           selected_time_format=preferences().get("time_format", "12"))
+                           selected_time_format=preferences().get("time_format", "12"),
+                           email_choices=[(key, label, email_enabled(g.user, key))
+                                          for key, label in EMAIL_CHOICES[g.user["role"]]])
+
+
+@bp.post("/settings/email")
+@requires(*ROLES)
+def save_email():
+    choices = EMAIL_CHOICES[g.user["role"]]
+    if not choices:
+        raise Problem("This account has no optional email notifications.")
+    values = {f"preferences.email_notifications.{key}": request.form.get(key) == "yes"
+              for key, _ in choices}
+    db().users.update_one({"_id": g.user["_id"], "active": True}, {"$set": values})
+    flash("Email notification preferences saved.")
+    return redirect(url_for("settings.index"), code=303)
 
 
 @bp.post("/settings/detect-timezone")

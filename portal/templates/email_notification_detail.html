@@ -1,0 +1,23 @@
+{% extends 'base.html' %}
+{% from 'ui.html' import back, header %}
+{% block title %}Email preview · Lesson Desk{% endblock %}
+{% block content %}
+{{ back(url_for('email_notifications.index'), 'Email notifications') }}
+{{ header('Email preview', 'This is the rendered message body for this delivery.') }}
+<section class="panel form-panel">
+  <dl class="email-preview-meta">
+    <div><dt>To</dt><dd>{{ notice.recipient or 'Recipient no longer available' }}</dd></div>
+    <div><dt>Subject</dt><dd>{{ notice.subject }}</dd></div>
+    <div><dt>Status</dt><dd>{{ notice.state|capitalize }}</dd></div>
+    <div><dt>Queued</dt><dd>{{ notice.created_at|stamp }}</dd></div>
+    {% if notice.sent_at %}<div><dt>Sent</dt><dd>{{ notice.sent_at|stamp }}</dd></div>{% endif %}
+  </dl>
+  {% if preview %}
+    {% if preview.redacted %}<p class="notice">Private one-use setup links are hidden in this preview.</p>{% endif %}
+    {% if preview.html %}<h2>HTML email</h2><iframe class="email-preview-frame" title="HTML email preview" sandbox src="{{ url_for('email_notifications.preview_html', notification_id=notice._id) }}"></iframe>{% endif %}
+    {% if preview.text %}<h2>Plain-text email</h2><pre class="email-preview-text">{{ preview.text }}</pre>{% endif %}
+  {% else %}
+    <p class="meta">A rendered preview is unavailable for this delivery. Emails sent before previews were added did not store their bodies.</p>
+  {% endif %}
+</section>
+{% endblock %}

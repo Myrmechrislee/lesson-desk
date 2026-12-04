@@ -203,12 +203,13 @@ def install_course(database, users):
 
 def test_ai_drafts_are_tutor_only_grounded_and_not_saved(app, database, users, monkeypatch):
     app.config["OPENROUTER_API_KEY"] = "secret-test-key"
+    app.config["OPENROUTER_FEEDBACK_MODEL"] = ai.UNAVAILABLE_MODEL
     lesson = install_course(database, users)
     database.whiteboards.insert_one({"_id": lesson["_id"], "elements": {"working": {"type": "text", "text": "2x = 6", "x": 10, "y": 10, "w": 150, "h": 70}}})
     calls = []
     def response(url, **kwargs):
         calls.append((url, kwargs))
-        payload = {"lesson_plan": "## Warmup\n5 min equations"} if "flash-lite" in kwargs["json"]["model"] else {"parent_feedback": "Worked on equations.", "student_feedback": "Keep practising equations!"}
+        payload = {"lesson_plan": "## Warmup\n5 min equations"} if kwargs["json"]["max_tokens"] == 5000 else {"parent_feedback": "Worked on equations.", "student_feedback": "Keep practising equations!"}
         result = requests.Response(); result.status_code = 200
         result._content = json.dumps({"choices": [{"message": {"content": json.dumps(payload)}}]}).encode()
         return result
@@ -221,6 +222,8 @@ def test_ai_drafts_are_tutor_only_grounded_and_not_saved(app, database, users, m
     assert database.lessons.find_one({"_id": lesson["_id"]})["lesson_plan"] == "Practice equations"
     feedback = tutor.post(path + "/generate-feedback", headers=headers, json={"status": "completed"})
     assert feedback.json["parent_feedback"] == "Worked on equations."
+    assert calls[0][1]["json"]["model"] == ai.PLAN_MODEL
+    assert calls[1][1]["json"]["model"] == ai.FEEDBACK_MODEL
     assert "parent_feedback" not in database.lessons.find_one({"_id": lesson["_id"]})
     body = calls[1][1]["json"]["messages"][1]["content"]
     assert "2x = 6" in body[0]["text"] and "Practice equations" in body[0]["text"] and "Algebra" in body[0]["text"]

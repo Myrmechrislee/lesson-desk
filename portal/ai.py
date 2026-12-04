@@ -14,7 +14,8 @@ from .planning import MAX_BODY, export_plan, lesson_context
 
 bp = Blueprint("ai", __name__)
 PLAN_MODEL = "google/gemini-2.5-flash-lite"
-FEEDBACK_MODEL = "google/gemini-2.5-flash"
+FEEDBACK_MODEL = "google/gemini-3.1-flash-lite"
+UNAVAILABLE_MODEL = "google/gemini-2.5-flash"
 ENDPOINT = "https://openrouter.ai/api/v1/chat/completions"
 
 
@@ -24,6 +25,9 @@ def completion(kind, system, context, images=()):
     content = [{"type": "text", "text": json.dumps(context, ensure_ascii=False)}]
     content.extend({"type": "image_url", "image_url": {"url": value}} for value in images)
     model = current_app.config.get("OPENROUTER_PLAN_MODEL", PLAN_MODEL) if kind == "plan" else current_app.config.get("OPENROUTER_FEEDBACK_MODEL", FEEDBACK_MODEL)
+    if model == UNAVAILABLE_MODEL:
+        current_app.logger.warning("OpenRouter model %s is unavailable; using %s.", model, FEEDBACK_MODEL)
+        model = FEEDBACK_MODEL
     try:
         # Account identities and browser session credentials are not added to prompts.
         response = requests.post(ENDPOINT, headers={
@@ -51,12 +55,14 @@ def completion(kind, system, context, images=()):
         return result
     except requests.HTTPError as error:
         status = error.response.status_code if error.response is not None else None
-        current_app.logger.warning("OpenRouter %s generation rejected (HTTP %s).", kind, status)
+        current_app.logger.warning("OpenRouter %s generation rejected by model %s (HTTP %s).", kind, model, status)
         if status in {401, 403}:
             message = "AI service access was rejected. Ask an administrator to check the OpenRouter API key."
         elif status == 429:
             message = "The AI provider has reached a request or account limit. Try again shortly."
-        elif status in {400, 404}:
+        elif status == 404:
+            message = "The configured AI model is unavailable on OpenRouter. Ask an administrator to update it."
+        elif status == 400:
             message = "The AI provider rejected this draft request. Check the configured AI model."
         else:
             message = "The AI provider could not finish this draft. Try again."

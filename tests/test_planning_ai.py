@@ -21,6 +21,16 @@ def valid_plan(**extra):
     ], **extra}
 
 
+def test_provider_typed_content_is_accepted_for_feedback_drafts():
+    payload = {"choices": [{"message": {"content": [
+        {"type": "text", "text": '```JSON\n{"parent_feedback":"Good progress",'},
+        {"type": "text", "text": '"student_feedback":"Keep practising"}\n```'},
+    ]}}]}
+    assert ai.draft_content(payload) == {
+        "parent_feedback": "Good progress", "student_feedback": "Keep practising",
+    }
+
+
 def test_json_plan_roundtrip_with_date_only_goals():
     plan = planning.validate_plan(valid_plan())
     assert planning.export_plan(plan) == valid_plan()

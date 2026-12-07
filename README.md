@@ -132,10 +132,30 @@ On phones, Lesson Desk uses a compact header, fixed bottom tabs, a **More** shee
 - **Assign homework** starts with **Include a due date** checked. Selecting a student defaults to the day before their next scheduled lesson with that tutor, in the tutor's timezone. Tutors can edit the date or untick the checkbox to omit it. With no upcoming lesson, the date stays blank until chosen. If the next lesson is later today, the default is yesterday so the deadline still precedes that lesson; change it or untick the option when assigning work during that lesson.
 - Each invoice includes every finalized, uninvoiced lesson for the selected parent and tutor, across that parent's children. The PDF uses the tutor's ABN and contact details and lists lesson times and amounts. It excludes feedback, cancellation reasons, and lesson outcomes. Paid invoices are tracked separately from overdue invoices. An unpaid balance becomes overdue after the due date in the configured timezone.
 - Tutors can open **Edit invoice** for their own past invoices; administrators can edit any invoice. Update recipient and supplier details, due date, payment status and instructions, notes, lesson line descriptions, times, and amounts. Add positive adjustments or negative credits, with the total recalculated from all lines. Lesson links remain attached to the original invoice. **Save changes** regenerates the saved PDF, and **Save and resend PDF** also queues the revised invoice for email. **Resend PDF** in invoice history queues the current PDF again. Editing and resending wait while an email is being sent, and concurrent edits require a reload. Stopped invoice deliveries still require an administrator to resume them.
+- Earlier invoices from the separate **Invoice System** MongoDB can be imported into the same history with `flask --app portal import-invoice-system`. The imported records keep their original invoice and reference numbers, item quantities and prices, notes, addresses, and previous versions. Their PDFs can be downloaded, including prior versions. The old system did not record payment status or verified parent account emails, so these records show **Not recorded** for payment and are visible only to the assigned tutor and administrators. They are read-only and never enter the email queue. A repeated import skips source IDs already present.
 - The worker automatically emails a download link to the saved PDF with a green-and-cream HTML summary and a plain-text alternative, including the total, due date, website link, and contact guidance. Invoices are not attached to emails; parents sign in to download them through the portal, and the link always serves the current saved PDF. The visible From header, Reply-To header, and SMTP envelope sender all use `MAIL_FROM`, so invoice replies go to the configured sender address. The SMTP relay must authorize that sender address. Restart the worker after changing mail environment variables (recreate it when using Compose). Invoice history shows delivery progress and a reason whenever email has not been sent, including missing mail configuration or the SMTP failure. After three unsuccessful attempts, automatic delivery stops. An administrator opens **Email delivery → Retry email** to resume with up to three further attempts; tutors and parents cannot resume stopped deliveries. Missing mail configuration does not consume attempts. Expired worker leases count toward the three-attempt limit. MongoDB transactionally assigns each lesson to at most one invoice.
 - Administrators can open **Email notifications** to review pending, sent, failed, and skipped emails, including homework alerts, lesson reminders, onboarding, invoices, and each invoice resend. Open a row to see the email body, including HTML and plain-text versions when available. New sent emails keep a snapshot of the rendered body so later edits do not change the preview. Private onboarding setup links are replaced with placeholders; invoice PDFs are not stored in email history. Older sent emails have no body snapshot and cannot be previewed accurately. Run `init-db` after upgrading to index the history and backfill existing invoice, reminder, and onboarding queue records. Earlier invoice deliveries already replaced by a resend or unsent draft cannot be reconstructed.
 
 ## Deploy with your own services
+
+### Import Invoice System history
+
+Export the old records as MongoDB Extended JSON, then securely copy that file to the host running the intended Lesson Desk website. Run `init-db` there and replace the example email with the active portal tutor who owns the invoices. The export includes recipient addresses and invoice details, so keep it private and remove it after import.
+
+```bash
+# On the Invoice System host:
+docker exec invoices-mongo mongosh invoices_db --quiet --eval \
+  'print(EJSON.stringify({invoices:db.invoices.find().toArray(),recipients:db.recipients.find().toArray()}))' \
+  > invoice-system-export.json
+
+# On the intended Lesson Desk host, after securely transferring that file:
+docker compose exec -T web flask --app portal import-invoice-system \
+  --source-export - --tutor-email tutor@example.com --dry-run < invoice-system-export.json
+docker compose exec -T web flask --app portal import-invoice-system \
+  --source-export - --tutor-email tutor@example.com < invoice-system-export.json
+```
+
+Review the dry-run count before importing; the recovered Invoice System database contains 175 invoices. The import validates all source records before writing and can be rerun after an interrupted transfer. No parent access is inferred from a name or address. If both databases are reachable from one host, `--source-uri` (or `INVOICE_SYSTEM_MONGO_URI`) can be used instead of `--source-export`.
 
 The time preferences upgrade also uses `init-db` to add UTC reference times and the original `APP_TIMEZONE` to older weekly availability and recurring bookings. Run it with the existing site timezone before changing that environment setting. New weekly schedules retain their creation timezone; editing one in another timezone saves the revised rule in the editor's timezone.
 

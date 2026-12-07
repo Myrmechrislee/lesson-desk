@@ -17,11 +17,12 @@ from .core import (
     day_label, money, now, object_id, people, requires, text_field, zone,
 )
 from .invoice_pdf import invoice_pdf
+from .invoice_archive import SOURCE as ARCHIVE_SOURCE
 from .email_notifications import invoice_key, message_preview, save_preview, sync_invoice, supersede_invoice
 
 bp = Blueprint("billing", __name__)
 INVOICE_STATUSES = {"unpaid": "Not paid", "paid": "Paid", "overdue": "Overdue"}
-INVOICE_LIST_FIELDS = {"pdf": 0, "lines": 0, "supplier": 0, "edit_history": 0}
+INVOICE_LIST_FIELDS = {"pdf": 0, "lines": 0, "supplier": 0, "edit_history": 0, "legacy_versions": 0}
 MAX_DELIVERY_ATTEMPTS = 3
 
 
@@ -157,6 +158,7 @@ def generate(tutor_id, parent_id):
         total = sum(line["amount_cents"] for line in lines)
         invoice = {
             "_id": ObjectId(), "number": f"INV-{local_day.year}-{sequence:05d}",
+            "source": "lesson-desk",
             "tutor_id": tutor_id, "parent_id": parent_id,
             "supplier": supplier, "recipient": {"name": parent["name"], "email": parent["email"]},
             "issued_at": issued_at, "due_on": due_on.isoformat(),
@@ -192,7 +194,7 @@ def index():
     refresh_overdue(scope)
     invoices = list(db().invoices.find(scope, INVOICE_LIST_FIELDS).sort("issued_at", -1))
     for invoice in invoices:
-        if role in {"admin", "tutor"}:
+        if role in {"admin", "tutor"} and invoice.get("source") != ARCHIVE_SOURCE:
             invoice["delivery_reason"] = delivery_reason(invoice)
     groups = []
     recipients = {}
@@ -222,14 +224,49 @@ def create():
 def download(invoice_id):
     invoice = db().invoices.find_one(
         {"_id": object_id(invoice_id), **({} if g.user["role"] == "admin" else {f"{g.user['role']}_id": g.user["_id"]})},
-        {"number": 1, "pdf": 1},
     )
     if not invoice:
         abort(404)
+    requested_version = request.args.get("version")
+    if requested_version is not None:
+        if invoice.get("source") != ARCHIVE_SOURCE or not requested_version.isdecimal():
+            abort(404)
+        version = int(requested_version)
+        if version == invoice["version"]:
+            selected = invoice
+        else:
+            selected = next((row for row in invoice["legacy_versions"] if row["version"] == version), None)
+            if not selected:
+                abort(404)
+        pdf = invoice["pdf"] if selected is invoice else invoice_pdf({**invoice, **selected})
+        name = f"{invoice['display_number']}-v{version}.pdf"
+    else:
+        pdf = invoice["pdf"]
+        name = (invoice.get("display_number") or invoice["number"]) + ".pdf"
     return send_file(
-        BytesIO(invoice["pdf"]), mimetype="application/pdf", as_attachment=True,
-        download_name=invoice["number"] + ".pdf",
+        BytesIO(pdf), mimetype="application/pdf", as_attachment=True, download_name=name,
     )
+
+
+@bp.get("/invoices/<invoice_id>/archive")
+@requires("admin", "tutor")
+def archive_detail(invoice_id):
+    scope = {} if g.user["role"] == "admin" else {"tutor_id": g.user["_id"]}
+    invoice = db().invoices.find_one({"_id": object_id(invoice_id), "source": ARCHIVE_SOURCE, **scope}, {"pdf": 0})
+    if not invoice:
+        abort(404)
+    versions = [*invoice.get("legacy_versions", []), invoice]
+    requested_version = request.args.get("version")
+    if requested_version is None:
+        selected = invoice
+    elif requested_version.isdecimal():
+        selected = next((row for row in versions if row["version"] == int(requested_version)), None)
+        if not selected:
+            abort(404)
+    else:
+        abort(404)
+    return render_template("invoice_archive.html", invoice=invoice, selected=selected,
+                           versions=sorted(versions, key=lambda row: row["version"], reverse=True))
 
 
 def editable_invoice(invoice_id):
@@ -237,7 +274,7 @@ def editable_invoice(invoice_id):
     if g.user["role"] == "tutor":
         query["tutor_id"] = g.user["_id"]
     invoice = db().invoices.find_one(query)
-    if not invoice:
+    if not invoice or invoice.get("source") == ARCHIVE_SOURCE:
         abort(404)
     return invoice
 
@@ -410,7 +447,7 @@ def set_status(invoice_id):
     status = request.form.get("status")
     if status not in INVOICE_STATUSES:
         raise Problem("Choose an invoice status.")
-    query = {"_id": object_id(invoice_id), "tutor_id": g.user["_id"]}
+    query = {"_id": object_id(invoice_id), "tutor_id": g.user["_id"], "source": {"$ne": ARCHIVE_SOURCE}}
     invoice = db().invoices.find_one(query, {"due_at": 1, "total_cents": 1, "revision": 1})
     if not invoice:
         abort(404)

@@ -574,11 +574,15 @@
   canvas.addEventListener('wheel',event=>{event.preventDefault();const r=canvas.getBoundingClientRect();if(event.ctrlKey||event.metaKey)zoomAt(Math.exp(-event.deltaY*.005),event.clientX-r.left,event.clientY-r.top);else{pan.x-=event.deltaX;pan.y-=event.deltaY;draw();}},{passive:false});
   $$('[data-board-tool]').forEach(b=>b.addEventListener('click',()=>choose(b.dataset.boardTool)));
   $('[data-board-settings-close]').addEventListener('click',()=>{settingsOpen(false);canvas.focus();});
-  $$('.board-options details').forEach(menu => menu.addEventListener('toggle', () => {
-    if (!menu.open) return;
-    settingsOpen(false); calculatorOpen(false);
-    $$('.board-options details[open]').forEach(other => { if (other !== menu) other.open = false; });
-  }));
+  $$('.board-options details').forEach(menu => {
+    menu.querySelector('summary').addEventListener('click', () => {
+      if (menu.open) return;
+      settingsOpen(false); calculatorOpen(false);
+      // Close the other menu before the browser opens this one. Deferred
+      // toggle events can otherwise close the menu that was clicked last.
+      $$('.board-options details[open]').forEach(other => { if (other !== menu) other.open = false; });
+    });
+  });
   calculatorButton.addEventListener('click', () => calculatorOpen(calculatorPanel.hidden));
   $('[data-board-calculator-close]').addEventListener('click', () => { calculatorOpen(false); canvas.focus(); });
   const calculatorInput = $('[data-board-calculator-expression]'), calculatorResult = $('[data-board-calculator-result]');

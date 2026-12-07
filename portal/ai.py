@@ -19,6 +19,26 @@ UNAVAILABLE_MODEL = "google/gemini-2.5-flash"
 ENDPOINT = "https://openrouter.ai/api/v1/chat/completions"
 
 
+def draft_content(payload):
+    """OpenRouter providers may return text or typed text parts."""
+    choice = payload["choices"][0]
+    message = choice["message"]["content"]
+    if isinstance(message, list):
+        message = "".join(part.get("text", "") for part in message
+                          if isinstance(part, dict) and part.get("type") in {"text", "output_text"})
+    if not isinstance(message, str) or not message.strip() or len(message) > MAX_BODY * 2:
+        raise ValueError("Empty or oversized provider response")
+    clean = message.strip()
+    if clean.startswith("```") and clean.endswith("```"):
+        clean = clean[3:-3].strip()
+        if clean[:4].lower() == "json":
+            clean = clean[4:].strip()
+    result = json.loads(clean)
+    if not isinstance(result, dict):
+        raise ValueError("Provider response is not a JSON object")
+    return result
+
+
 def completion(kind, system, context, images=()):
     if not current_app.config.get("OPENROUTER_API_KEY"):
         raise Problem("AI generation is not configured yet. Your tutor can still write and save a plan or feedback.", 503)
@@ -39,20 +59,7 @@ def completion(kind, system, context, images=()):
             "response_format": {"type": "json_object"},
         }, timeout=(5, 90 if kind == "feedback" else 45))
         response.raise_for_status()
-        payload = response.json()
-        message = payload["choices"][0]["message"]["content"]
-        if not isinstance(message, str) or len(message) > MAX_BODY * 2:
-            raise ValueError
-        # Accept common fenced JSON without ever rendering untrusted provider HTML.
-        clean = message.strip()
-        if clean.startswith("```json") and clean.endswith("```"):
-            clean = clean[7:-3].strip()
-        elif clean.startswith("```") and clean.endswith("```"):
-            clean = clean[3:-3].strip()
-        result = json.loads(clean)
-        if not isinstance(result, dict):
-            raise ValueError
-        return result
+        return draft_content(response.json())
     except requests.HTTPError as error:
         status = error.response.status_code if error.response is not None else None
         current_app.logger.warning("OpenRouter %s generation rejected by model %s (HTTP %s).", kind, model, status)
@@ -78,7 +85,7 @@ def safe_board_context(lesson_id):
     rows = list(board.get("elements", {}).values())
     # Preserve every object's meaningful content with bounded sampling of long freehand strokes.
     elements = []
-    for row in rows[:1500]:
+    for row in rows[:1000]:
         clean = {key: row[key] for key in ("type", "x", "y", "w", "h", "text", "template", "font", "sides", "dx", "dy", "z") if key in row}
         if "points" in row:
             stride = max(1, len(row["points"]) // 40)
@@ -91,7 +98,8 @@ def safe_board_context(lesson_id):
     except (OSError, ValueError, TypeError, KeyError, ZeroDivisionError):
         current_app.logger.warning("Whiteboard preview could not be rendered for feedback drafting.")
         image = None
-    return {"objects": encoded[:90000], "objects_truncated": len(encoded) > 90000, "snapshot_attached": bool(image)}, ([image] if image else [])
+    return {"objects": encoded[:40000], "objects_truncated": len(encoded) > 40000 or len(rows) > 1000,
+            "snapshot_attached": bool(image)}, ([image] if image else [])
 
 
 def render_board(rows, lesson_id):

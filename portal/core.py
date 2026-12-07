@@ -334,6 +334,7 @@ def ensure_indexes():
     database.call_signals.create_index("expires_at", expireAfterSeconds=0)
     database.call_signals.create_index([("lesson_id", 1), ("target_id", 1), ("_id", 1)])
     database.invoices.create_index("number", unique=True)
+    database.invoices.create_index("source_key", unique=True, sparse=True)
     database.invoices.create_index([("tutor_id", 1), ("issued_at", -1)])
     database.invoices.create_index([("parent_id", 1), ("issued_at", -1)])
     database.invoices.create_index([("status", 1), ("due_at", 1)])

@@ -1,0 +1,33 @@
+{% extends 'base.html' %}
+{% from 'ui.html' import back, header %}
+{% block title %}{{ invoice.display_number }} · Invoice archive{% endblock %}
+{% block content %}
+{{ back(url_for('billing.index'), 'Invoices') }}
+{% call header('Invoice ' ~ selected.display_number, 'Historical record imported from Invoice System · Reference ' ~ selected.reference_number) %}
+  <a class="button secondary" href="{{ url_for('billing.download', invoice_id=invoice._id, version=selected.version) }}">Download PDF ↓</a>
+{% endcall %}
+<section class="panel form-panel">
+  <div class="fields two">
+    <div><span class="meta">Issued</span><p>{{ selected.issued_on|day_label }}</p></div>
+    <div><span class="meta">Due</span><p>{{ selected.due_on|day_label if selected.due_on else 'Not recorded' }}</p></div>
+    <div><span class="meta">From</span><p>{{ selected.supplier.name }}<br>ABN {{ selected.supplier.abn }}<br>{{ selected.supplier.address }}</p></div>
+    <div><span class="meta">To</span><p>{{ selected.recipient.name }}<br>{{ selected.recipient.address }}</p></div>
+  </div>
+  <div class="table-wrap"><table>
+    <thead><tr><th scope="col">Description</th><th scope="col">Quantity</th><th scope="col">Unit price</th><th scope="col">Amount</th></tr></thead>
+    <tbody>{% for line in selected.lines %}<tr><td>{{ line.description }}</td><td>{{ line.units }}</td><td>{{ line.unit_price_cents|money }}</td><td>{{ line.amount_cents|money }}</td></tr>{% endfor %}</tbody>
+    <tfoot><tr><th colspan="3" scope="row">Total (AUD)</th><td><strong>{{ selected.total_cents|money }}</strong></td></tr></tfoot>
+  </table></div>
+  {% if selected.note %}<h2>Notes</h2><p class="preformatted">{{ selected.note }}</p>{% endif %}
+  <p class="meta">Payment status was not recorded in Invoice System.</p>
+</section>
+{% if versions|length > 1 %}<section class="panel form-panel">
+  <h2>Version history</h2>
+  <ol>{% for version in versions %}<li>
+    {% if version.version == selected.version %}<strong>Version {{ version.version }}</strong>{% else %}<a class="text-link" href="{{ url_for('billing.archive_detail', invoice_id=invoice._id, version=version.version) }}">Version {{ version.version }}</a>{% endif %}
+    · {{ version.total_cents|money }} · {{ version.version_reason|replace('_', ' ') }}
+    {% if version.version_created_at %} · {{ version.version_created_at|stamp }}{% endif %}
+    · <a class="text-link" href="{{ url_for('billing.download', invoice_id=invoice._id, version=version.version) }}">PDF</a>
+  </li>{% endfor %}</ol>
+</section>{% endif %}
+{% endblock %}

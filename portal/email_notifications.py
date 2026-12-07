@@ -80,7 +80,7 @@ def invoice_key(invoice):
 
 def sync_invoice(invoice, *, session=None):
     delivery = invoice.get("delivery", {})
-    if delivery.get("state") == "draft":
+    if invoice.get("source") == "invoice-system" or delivery.get("state") in {"draft", "archived"}:
         return
     record(
         invoice_key(invoice), "invoice", recipient=invoice["recipient"]["email"],

@@ -2,11 +2,15 @@ from datetime import timedelta
 import os
 from time import sleep
 
+from bson import json_util
+
 import click
+from pymongo import MongoClient
 from pymongo.errors import PyMongoError
 
 from .accounts import Auth0Management, link_existing_user, provision, username_field
 from .billing import deliver_next, refresh_overdue
+from .invoice_archive import import_invoice_rows, import_invoices
 from .core import ROLES, Problem, atomic, boundary, db, email_field, ensure_indexes, lock_accounts, now, today, zone
 from .recurring import maintain_series
 from .lesson_reminders import enqueue_reminders, deliver_next_reminder
@@ -75,6 +79,40 @@ def register_commands(app):
         ensure_indexes()
         reconcile_existing()
         click.echo("MongoDB indexes are ready.")
+
+    @app.cli.command("import-invoice-system")
+    @click.option("--source-uri", envvar="INVOICE_SYSTEM_MONGO_URI",
+                  help="Read-only connection to the Invoice System MongoDB. Can also be set via INVOICE_SYSTEM_MONGO_URI.")
+    @click.option("--source-export", type=click.File("r", encoding="utf-8"),
+                  help="Extended JSON export with invoices and recipients; use - to read standard input.")
+    @click.option("--source-database", default="invoices_db", show_default=True)
+    @click.option("--tutor-email", required=True, help="Portal tutor who owns the historical records.")
+    @click.option("--dry-run", is_flag=True, help="Validate and count records without writing.")
+    def import_invoice_system(source_uri, source_export, source_database, tutor_email, dry_run):
+        """Import Invoice System history without sending emails or linking parents."""
+        if bool(source_uri) == bool(source_export):
+            raise click.ClickException("Choose exactly one of --source-uri and --source-export.")
+        tutor = db().users.find_one({"email": tutor_email.strip().lower(), "role": "tutor", "active": True}, {"_id": 1})
+        if not tutor:
+            raise click.ClickException("Choose an active Lesson Desk tutor email.")
+        if source_uri and source_database == app.config["MONGO_DB"] and source_uri == app.config["MONGO_URI"]:
+            raise click.ClickException("The source and destination databases must be different.")
+        try:
+            if source_export:
+                data = json_util.loads(source_export.read())
+                if not isinstance(data, dict) or not isinstance(data.get("invoices"), list) or not isinstance(data.get("recipients"), list):
+                    raise ValueError("The export must contain invoices and recipients arrays.")
+                counts = import_invoice_rows(data["invoices"], data["recipients"], db(), tutor["_id"],
+                                             dry_run=dry_run)
+            else:
+                with MongoClient(source_uri, tz_aware=True, serverSelectionTimeoutMS=5000) as source:
+                    counts = import_invoices(source[source_database], db(), tutor["_id"], dry_run=dry_run)
+        except (PyMongoError, ValueError) as error:
+            raise click.ClickException(str(error)) from None
+        if dry_run:
+            click.echo(f"Dry run: {counts['source']} source invoices; {counts['ready']} ready; {counts['already_present']} already present.")
+        else:
+            click.echo(f"Imported {counts['imported']} of {counts['source']} source invoices; {counts['already_present']} already present.")
 
     @app.cli.command("bootstrap-admin")
     @click.option("--email", prompt=True)

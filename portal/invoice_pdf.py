@@ -36,9 +36,11 @@ def para(value, style):
 
 def invoice_pdf(invoice):
     buffer = BytesIO()
+    archived = invoice.get("source") == "invoice-system"
+    display_number = invoice.get("display_number") or invoice["number"]
     doc = SimpleDocTemplate(
         buffer, pagesize=A4, leftMargin=46, rightMargin=46, topMargin=44, bottomMargin=47,
-        title=f"Invoice {invoice['number']}", author=invoice["supplier"]["name"],
+        title=f"Invoice {display_number}", author=invoice["supplier"]["name"],
     )
     body = ParagraphStyle("body", fontName="InvoiceSans", fontSize=10, leading=15, textColor=INK)
     small = ParagraphStyle("small", parent=body, fontSize=9, leading=13, textColor=GRAY)
@@ -50,11 +52,11 @@ def invoice_pdf(invoice):
     supplier = invoice["supplier"]
     recipient = invoice["recipient"]
     width = doc.width
-    issued = stamp(invoice["issued_at"], "date")
-    due = day_label(invoice["due_on"])
+    issued = day_label(invoice["issued_on"]) if archived else stamp(invoice["issued_at"], "date")
+    due = day_label(invoice["due_on"]) if invoice.get("due_on") else "Not recorded"
     abn = " ".join((supplier["abn"][:2], supplier["abn"][2:5], supplier["abn"][5:8], supplier["abn"][8:]))
     meta = Table([
-        [para(invoice["number"], label), para("ISSUED", label), para("DUE", label)],
+        [para(display_number, label), para("ISSUED", label), para("DUE", label)],
         [para("AUD", small), para(issued, body), para(due, body)],
     ], colWidths=[width * .44, width * .28, width * .28])
     meta.setStyle(TableStyle([
@@ -65,7 +67,8 @@ def invoice_pdf(invoice):
     ]))
     from_values = [para("FROM", label), para(supplier["name"], bold), para(f"ABN {abn}", body)]
     from_values.extend(para(supplier[key], small) for key in ("email", "phone", "address") if supplier.get(key))
-    to_values = [para("BILL TO", label), para(recipient["name"], bold), para(recipient["email"], small)]
+    to_values = [para("BILL TO", label), para(recipient["name"], bold)]
+    to_values.extend(para(recipient[key], small) for key in ("email", "address") if recipient.get(key))
     contacts = Table([[from_values, to_values]], colWidths=[width * .55, width * .45])
     contacts.setStyle(TableStyle([
         ("VALIGN", (0, 0), (-1, -1), "TOP"),
@@ -73,8 +76,14 @@ def invoice_pdf(invoice):
         ("TOPPADDING", (0, 0), (-1, -1), 0),
     ]))
 
-    rows = [[para("STUDENT", label), para("LESSON TIME", label), para("AUD", right)]]
+    rows = [[para("ITEM" if archived else "STUDENT", label),
+             para("QUANTITY × UNIT PRICE" if archived else "LESSON TIME", label), para("AUD", right)]]
     for line in invoice["lines"]:
+        if archived:
+            rows.append([para(line["description"], body),
+                         para(f"{line['units']} × {money(line['unit_price_cents'])}", small),
+                         para(money(line["amount_cents"]), right)])
+            continue
         if not line.get("lesson_id") and line.get("description"):
             rows.append([para(line["description"], body), para("Adjustment", small), para(money(line["amount_cents"]), right)])
             continue
@@ -109,7 +118,8 @@ def invoice_pdf(invoice):
     ]))
     story = [
         para("Invoice", heading), Spacer(1, 12), meta, Spacer(1, 25), contacts,
-        Spacer(1, 26), para(f"Lesson times · {zone().key}", small), Spacer(1, 6), table,
+        Spacer(1, 26), para(f"Reference {invoice['reference_number']} · Historical record"
+                             if archived else f"Lesson times · {zone().key}", small), Spacer(1, 6), table,
         Spacer(1, 15), total,
     ]
     if supplier.get("payment"):
@@ -122,7 +132,7 @@ def invoice_pdf(invoice):
         canvas.line(page.leftMargin, 34, A4[0] - page.rightMargin, 34)
         canvas.setFont("InvoiceSans", 8)
         canvas.setFillColor(GRAY)
-        canvas.drawString(page.leftMargin, 21, invoice["number"])
+        canvas.drawString(page.leftMargin, 21, display_number)
         canvas.drawRightString(A4[0] - page.rightMargin, 21, str(page.page))
 
     doc.build(story, onFirstPage=footer, onLaterPages=footer)

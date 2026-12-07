@@ -19,7 +19,8 @@
 .board-status.error { color: #a53721; max-width: 300px; white-space: normal; }
 .board-presence { top: 72px; left: 16px; max-width: min(240px, 35vw); padding: .4rem .65rem; font-size: .7rem; color: #526958; }
 .board-presence::before { content: ''; display: inline-block; width: 7px; height: 7px; margin-right: 6px; background: #367251; border-radius: 50%; }
-.board-options { top: 94px; left: 50%; transform: translateX(-50%); display: flex; flex-wrap: nowrap; justify-content: center; align-items: center; gap: .15rem; padding: .3rem; font-size: .75rem; max-width: calc(100% - 32px); white-space: nowrap; }
+.board-options { top: 94px; left: 50%; transform: translateX(-50%); display: flex; flex-wrap: nowrap; width: max-content; max-width: calc(100% - 32px); justify-content: center; align-items: center; gap: .15rem; padding: .3rem; font-size: .75rem; white-space: nowrap; }
+.board-options > * { flex: none; }
 .board-actions button, .board-options button, .board-options summary, .board-upload, .board-zoom button { border: 0; border-radius: 6px; padding: .55rem .6rem; background: transparent; color: var(--ink); font-weight: 600; font-size: .75rem; white-space: nowrap; }
 .board-actions button:hover, .board-options button:hover, .board-options summary:hover, .board-upload:hover, .board-zoom button:hover { background: #edf3ed; }
 .whiteboard button:disabled { opacity: .35; cursor: default; }
@@ -40,7 +41,7 @@
 .board-options .goal-check { width: 26px; height: 26px; padding: 0; border: 1px solid #cbd5cf; border-radius: 5px; font-size: 17px; }
 .board-goals .course-timeline { max-height: none; }
 .board-help > div { width: 300px; padding: 1rem; line-height: 1.7; }
-.board-help > summary { width: 28px; height: 28px; padding: 0 !important; display: grid; place-items: center; border: 1px solid #cbdccf !important; border-radius: 50% !important; font-size: .85rem !important; }
+.board-help > summary { width: 28px; height: 28px; padding: 0 !important; display: grid; place-items: center; border: 1px solid #8aa493 !important; border-radius: 50% !important; background: #f1f7ef; font-size: .85rem !important; font-weight: 700; }
 .board-help p { margin-bottom: 0; }
 .board-upload input { position: absolute; width: 1px; height: 1px; min-height: 0; padding: 0; border: 0; overflow: hidden; clip-path: inset(50%); }
 .board-tools { left: 50%; bottom: 30px; transform: translateX(-50%); display: flex; gap: 3px; padding: .35rem; }

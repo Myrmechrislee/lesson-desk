@@ -556,7 +556,7 @@ def test_outcomes_invoice_delivery_deduplication_and_overdue(app, database, user
     invoice = database.invoices.find_one({})
     assert invoice["total_cents"] == 6500
     assert len(invoice["lines"]) == 2
-    assert all(set(line) == {"lesson_id", "student", "start_at", "end_at", "amount_cents"} for line in invoice["lines"])
+    assert all({"lesson_id", "student", "start_at", "end_at", "amount_cents", "feedback"} <= set(line) for line in invoice["lines"])
     assert invoice["pdf"].startswith(b"%PDF")
     assert post(tutor, outcome, status="completed", parent_feedback="Edited").status_code == 409
 
@@ -564,10 +564,13 @@ def test_outcomes_invoice_delivery_deduplication_and_overdue(app, database, user
     login_url = urlsplit(app.test_client().get(pdf_url).location)
     assert login_url.path == "/login"
     assert parse_qs(login_url.query)["next"] == [pdf_url]
-    assert parent.get(pdf_url).data == invoice["pdf"]
+    assert parent.get(pdf_url).status_code == 404
     assert sign_in(app, users["other_parent"]).get(pdf_url).status_code == 404
     assert sign_in(app, users["other_tutor"]).get(pdf_url).status_code == 404
     assert post(parent, f"/invoices/{invoice['_id']}/status", status="paid").status_code == 403
+    assert invoice["delivery"]["state"] == "draft"
+    assert post(tutor, f"/invoices/{invoice['_id']}/resend").status_code == 303
+    assert parent.get(pdf_url).data == invoice["pdf"]
 
     messages = []
 

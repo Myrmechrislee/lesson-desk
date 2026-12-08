@@ -137,4 +137,24 @@
       finally { progress.hidden = true; button.disabled = false; }
     });
   });
+  document.querySelectorAll('[data-invoice-ai-generate]').forEach(button => {
+    const form = button.closest('form');
+    const field = form.querySelector('[name="email_feedback"]');
+    const progress = form.querySelector('[data-invoice-ai-progress]');
+    const error = form.querySelector('[data-invoice-ai-error]');
+    const draft = form.querySelector('[data-invoice-ai-draft]');
+    button.addEventListener('click', async () => {
+      progress.hidden = false; error.hidden = true; draft.hidden = true; button.disabled = true;
+      try {
+        const response = await fetch(button.dataset.invoiceAiGenerate, {
+          method:'POST', headers:{ 'Content-Type':'application/json', 'X-CSRFToken':csrf() }, body:'{}',
+        });
+        if (!response.ok) throw new Error(await readError(response));
+        field.value = (await response.json()).email_feedback;
+        field.dispatchEvent(new Event('input', { bubbles:true }));
+        draft.hidden = false; field.focus();
+      } catch (failure) { error.textContent = failure.message; error.hidden = false; }
+      finally { progress.hidden = true; button.disabled = false; }
+    });
+  });
 })();

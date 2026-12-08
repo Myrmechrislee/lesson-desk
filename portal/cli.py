@@ -1,8 +1,10 @@
 from datetime import timedelta
+import hashlib
 import os
+import secrets
 from time import sleep
 
-from bson import json_util
+from bson import ObjectId, json_util
 
 import click
 from pymongo import MongoClient
@@ -79,6 +81,38 @@ def register_commands(app):
         ensure_indexes()
         reconcile_existing()
         click.echo("MongoDB indexes are ready.")
+
+    @app.cli.command("issue-mcp-token")
+    @click.option("--email", help="Email of an active portal account.")
+    @click.option("--account-id", help="Account ID, for accounts without an email address.")
+    def issue_mcp_token(email, account_id):
+        """Create a per-account token for the local MCP server."""
+        if bool(email) == bool(account_id):
+            raise click.ClickException("Provide exactly one of --email or --account-id.")
+        if account_id and not ObjectId.is_valid(account_id):
+            raise click.ClickException("Choose a valid account ID.")
+        account = db().users.find_one({"_id": ObjectId(account_id), "active": True} if account_id else
+                                      {"email": email.strip().lower(), "active": True})
+        if not account:
+            raise click.ClickException("No active portal account matches that identity.")
+        token_id = secrets.token_hex(8)
+        token = f"ldmcp_{token_id}_{secrets.token_urlsafe(32)}"
+        db().mcp_tokens.insert_one({
+            "_id": token_id, "hash": hashlib.sha256(token.encode()).hexdigest(),
+            "user_id": account["_id"], "created_at": now(), "revoked_at": None,
+        })
+        click.echo(f"Token ID: {token_id}")
+        click.echo(f"Token (shown once): {token}")
+
+    @app.cli.command("revoke-mcp-token")
+    @click.option("--token-id", required=True, help="Token ID printed when it was created.")
+    def revoke_mcp_token(token_id):
+        """Revoke a local MCP token without exposing the token itself."""
+        result = db().mcp_tokens.update_one({"_id": token_id, "revoked_at": None},
+                                            {"$set": {"revoked_at": now()}})
+        if not result.modified_count:
+            raise click.ClickException("No active MCP token has that ID.")
+        click.echo("MCP token revoked.")
 
     @app.cli.command("import-invoice-system")
     @click.option("--source-uri", envvar="INVOICE_SYSTEM_MONGO_URI",

@@ -3,7 +3,7 @@
 {% block title %}Edit {{ invoice.number }} · Lesson Desk{% endblock %}
 {% block content %}
 {{ back(url_for('billing.index'), 'Invoices') }}
-{{ header('Edit ' ~ invoice.number, 'Update the saved PDF, then resend it when ready. Lesson bookings and invoice ownership stay linked to the original records.') }}
+{{ header('Edit ' ~ invoice.number, 'Review the invoice and email feedback, then send it when ready. Lesson bookings and invoice ownership stay linked to the original records.') }}
 {% if invoice.delivery.state == 'sending' %}
   <section class="panel form-panel"><p>This invoice is being emailed. Wait for delivery to finish, then reopen this page.</p></section>
 {% else %}
@@ -33,11 +33,32 @@
     <label>Invoice note <span class="meta">(optional)</span><textarea name="note" maxlength="1000" rows="3">{{ invoice.note or '' }}</textarea></label>
     <p class="meta">Amounts are in AUD. Changing a due date updates whether an unpaid invoice is overdue. A zero total is marked paid.</p>
   </section>
+  <section class="panel form-panel form-stack">
+    <h2>Email feedback</h2>
+    <p class="meta">This message appears in the invoice email. Review it alongside the saved lesson notes below before sending. The PDF and email show lesson times in {{ invoice.timezone or zone_name }}.</p>
+    <label>General feedback for this invoice<textarea name="email_feedback" maxlength="12000" rows="10">{{ invoice.email_feedback or '' }}</textarea></label>
+    {% if ai_available %}<button type="button" class="button secondary" data-invoice-ai-generate="{{ url_for('ai.generate_invoice_feedback', invoice_id=invoice._id) }}">Draft from lesson records with AI</button>{% endif %}
+    <p class="meta" data-invoice-ai-progress role="status" hidden>Drafting feedback…</p>
+    <p class="meta" data-invoice-ai-error role="alert" hidden></p>
+    <p class="meta" data-invoice-ai-draft role="status" hidden>Draft added. Review and edit it before sending.</p>
+    {% for item in feedback_context %}
+    <details class="panel" style="padding:1rem;">
+      <summary><strong>{{ item.student }}</strong> · {{ item.start_at|stamp('full') }}–{{ item.end_at|stamp('time') }} · {{ item.status|replace('_', ' ') }}</summary>
+      {% if item.title %}<p><strong>Lesson:</strong> {{ item.title }}</p>{% endif %}
+      {% if item.lesson_plan %}<p><strong>Lesson plan</strong></p><p class="preformatted">{{ item.lesson_plan }}</p>{% endif %}
+      {% if item.parent_feedback %}<p><strong>Parent feedback</strong></p><p class="preformatted">{{ item.parent_feedback }}</p>{% endif %}
+      {% if item.student_feedback %}<p><strong>Student feedback</strong></p><p class="preformatted">{{ item.student_feedback }}</p>{% endif %}
+      {% if item.invoice_feedback %}<p><strong>Invoice line feedback</strong></p><p class="preformatted">{{ item.invoice_feedback }}</p>{% endif %}
+      {% if item.cancellation_reason %}<p><strong>Cancellation reason</strong></p><p class="preformatted">{{ item.cancellation_reason }}</p>{% endif %}
+      {% if not item.lesson_plan and not item.parent_feedback and not item.student_feedback and not item.cancellation_reason %}<p class="meta">No saved plan or feedback for this lesson.</p>{% endif %}
+    </details>
+    {% endfor %}
+  </section>
   {% for line in invoice.lines %}
   {% set prefix = 'line_' ~ loop.index0 ~ '_' %}
   <section class="panel form-panel form-stack">
-    <h2>{{ 'Lesson' if line.lesson_id else 'Adjustment' }} {{ loop.index }}</h2>
-    {% if line.lesson_id %}
+    <h2>{{ 'Lesson' if line.lesson_id or line.manual_lesson else 'Adjustment' }} {{ loop.index }}{% if line.manual_lesson %} <span class="meta">(manual)</span>{% endif %}</h2>
+    {% if line.lesson_id or line.manual_lesson %}
       <div class="fields two">
         <label>Student name<input name="{{ prefix }}student" maxlength="100" value="{{ line.student }}" required></label>
         <label>Topic<input name="{{ prefix }}topic" maxlength="100" value="{{ line.topic or '' }}"></label>
@@ -46,13 +67,30 @@
         <label>Starts · {{ zone_name }}<input name="{{ prefix }}start" type="datetime-local" value="{{ line.start_at|stamp('input') }}" required></label>
         <label>Ends · {{ zone_name }}<input name="{{ prefix }}end" type="datetime-local" value="{{ line.end_at|stamp('input') }}" required></label>
       </div>
+      {% if line.manual_lesson %}<label class="check-label"><input type="checkbox" name="{{ prefix }}remove" value="yes"> Remove this manual lesson</label>{% endif %}
+      {% if line.lesson_id %}<label>Feedback in invoice email<textarea name="{{ prefix }}feedback" maxlength="4000" rows="4">{{ line.feedback or '' }}</textarea></label>{% endif %}
+      {% if line.manual_lesson %}<label>Feedback for this lesson<textarea name="{{ prefix }}feedback" maxlength="4000" rows="4" required>{{ line.feedback or '' }}</textarea></label>{% endif %}
     {% else %}
       <label>Description<input name="{{ prefix }}description" maxlength="300" value="{{ line.description }}" required></label>
       <label class="check-label"><input type="checkbox" name="{{ prefix }}remove" value="yes"> Remove this adjustment</label>
     {% endif %}
-    <label>Amount (AUD)<input name="{{ prefix }}amount" type="number" step="0.01" min="{{ '0' if line.lesson_id else '-99999.99' }}" max="99999.99" value="{{ '%.2f'|format(line.amount_cents / 100) }}" required></label>
+    <label>Amount (AUD)<input name="{{ prefix }}amount" type="number" step="0.01" min="{{ '0' if line.lesson_id or line.manual_lesson else '-99999.99' }}" max="99999.99" value="{{ '%.2f'|format(line.amount_cents / 100) }}" required></label>
   </section>
   {% endfor %}
+  <section class="panel form-panel form-stack">
+    <h2>Add a manual lesson time</h2>
+    <p class="meta">Add a lesson time that is not linked to a booking. It will appear on the PDF and in the email.</p>
+    <div class="fields two">
+      <label>Student name<input name="manual_student" maxlength="100"></label>
+      <label>Topic<input name="manual_topic" maxlength="100"></label>
+    </div>
+    <div class="fields two">
+      <label>Starts · {{ zone_name }}<input name="manual_start" type="datetime-local"></label>
+      <label>Ends · {{ zone_name }}<input name="manual_end" type="datetime-local"></label>
+    </div>
+    <label>Amount (AUD)<input name="manual_amount" type="number" step="0.01" min="0" max="99999.99"></label>
+    <label>Feedback for this lesson<textarea name="manual_feedback" maxlength="4000" rows="4"></textarea></label>
+  </section>
   <section class="panel form-panel form-stack">
     <h2>Add an adjustment <span class="meta">(optional)</span></h2>
     <div class="fields two">
@@ -63,7 +101,7 @@
   </section>
   <div class="form-actions">
     <button class="button secondary" name="action" value="save">Save changes</button>
-    {% if invoice.delivery.state != 'failed' or g.user.role == 'admin' %}<button class="button primary" name="action" value="send">Save and resend PDF</button>{% endif %}
+    {% if invoice.delivery.state != 'failed' or g.user.role == 'admin' %}<button class="button primary" name="action" value="send">Save and {{ 'send' if invoice.delivery.state == 'draft' else 'resend' }} PDF</button>{% endif %}
   </div>
   {% if invoice.delivery.state == 'failed' and g.user.role != 'admin' %}<p class="meta">An administrator must resume this stopped email delivery after you save.</p>{% endif %}
 </form>

@@ -37,6 +37,11 @@ def para(value, style):
 def invoice_pdf(invoice):
     buffer = BytesIO()
     archived = invoice.get("source") == "invoice-system"
+    time_user = {"preferences": {"timezone": invoice["timezone"],
+                                  "time_format": invoice.get("time_format", "12")}} if invoice.get("timezone") else None
+    invoice_zone = zone(time_user)
+    def time_label(value, style):
+        return stamp(value, style, user=time_user)
     display_number = invoice.get("display_number") or invoice["number"]
     doc = SimpleDocTemplate(
         buffer, pagesize=A4, leftMargin=46, rightMargin=46, topMargin=44, bottomMargin=47,
@@ -52,7 +57,7 @@ def invoice_pdf(invoice):
     supplier = invoice["supplier"]
     recipient = invoice["recipient"]
     width = doc.width
-    issued = day_label(invoice["issued_on"]) if archived else stamp(invoice["issued_at"], "date")
+    issued = day_label(invoice["issued_on"]) if archived else time_label(invoice["issued_at"], "date")
     due = day_label(invoice["due_on"]) if invoice.get("due_on") else "Not recorded"
     abn = " ".join((supplier["abn"][:2], supplier["abn"][2:5], supplier["abn"][5:8], supplier["abn"][8:]))
     meta = Table([
@@ -87,12 +92,12 @@ def invoice_pdf(invoice):
         if not line.get("lesson_id") and line.get("description"):
             rows.append([para(line["description"], body), para("Adjustment", small), para(money(line["amount_cents"]), right)])
             continue
-        start = line["start_at"].astimezone(zone())
-        end = line["end_at"].astimezone(zone())
-        end_text = stamp(line["end_at"], "time") if start.date() == end.date() else stamp(line["end_at"], "full")
+        start = line["start_at"].astimezone(invoice_zone)
+        end = line["end_at"].astimezone(invoice_zone)
+        end_text = time_label(line["end_at"], "time") if start.date() == end.date() else time_label(line["end_at"], "full")
         rows.append([
             [para(line["student"], body), para(line["topic"], small)] if line.get("topic") else para(line["student"], body),
-            para(f"{start:%d %b %Y}  |  {stamp(line['start_at'], 'time')}–{end_text}", body),
+            para(f"{start:%d %b %Y}  |  {time_label(line['start_at'], 'time')}–{end_text}", body),
             para(money(line["amount_cents"]), right),
         ])
     table = Table(rows, colWidths=[width * .34, width * .46, width * .20], repeatRows=1)
@@ -119,7 +124,7 @@ def invoice_pdf(invoice):
     story = [
         para("Invoice", heading), Spacer(1, 12), meta, Spacer(1, 25), contacts,
         Spacer(1, 26), para(f"Reference {invoice['reference_number']} · Historical record"
-                             if archived else f"Lesson times · {zone().key}", small), Spacer(1, 6), table,
+                             if archived else f"Lesson times · {invoice_zone.key}", small), Spacer(1, 6), table,
         Spacer(1, 15), total,
     ]
     if supplier.get("payment"):

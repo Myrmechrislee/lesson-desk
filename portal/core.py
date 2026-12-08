@@ -339,3 +339,5 @@ def ensure_indexes():
     database.invoices.create_index([("parent_id", 1), ("issued_at", -1)])
     database.invoices.create_index([("status", 1), ("due_at", 1)])
     database.invoices.create_index([("delivery.state", 1), ("delivery.next_at", 1)])
+    database.mcp_tokens.create_index("hash", unique=True)
+    database.mcp_tokens.create_index("user_id")

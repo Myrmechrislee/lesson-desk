@@ -23,9 +23,9 @@
             {% endfor %}
           </select>
         </label>
-        <button class="button primary">Generate and email PDF</button>
+        <button class="button primary">Create invoice draft</button>
       </form>
-      <p class="meta">Includes all finalized, uninvoiced lessons for that parent.</p>
+      <p class="meta">Includes all finalized, uninvoiced lessons for that parent. Review the email feedback before sending.</p>
     {% else %}
       <p class="meta">No finalized lessons are waiting to be invoiced.</p>
     {% endif %}
@@ -48,7 +48,7 @@
                 <td class="delivery-cell">
                   {% if archived %}<strong>Historical record</strong>
                   {% else %}
-                    <strong>{% if invoice.delivery.state == 'sent' %}Email sent{% elif invoice.delivery.state == 'sending' %}Sending email{% elif invoice.delivery.state == 'failed' %}Sending stopped{% elif invoice.delivery.state == 'skipped' %}Email disabled{% elif invoice.delivery.state == 'draft' %}Ready to resend{% elif invoice.delivery.attempts %}Email queued for retry{% else %}Email queued{% endif %}</strong>
+                    <strong>{% if invoice.delivery.state == 'sent' %}Email sent{% elif invoice.delivery.state == 'sending' %}Sending email{% elif invoice.delivery.state == 'failed' %}Sending stopped{% elif invoice.delivery.state == 'skipped' %}Email disabled{% elif invoice.delivery.state == 'draft' %}Ready to send{% elif invoice.delivery.attempts %}Email queued for retry{% else %}Email queued{% endif %}</strong>
                     {% if invoice.delivery_reason %}<small>{{ invoice.delivery_reason }}</small>{% endif %}
                     {% if invoice.delivery.state not in ['sent', 'draft', 'skipped'] %}<small>{{ invoice.delivery.attempts }} of 3 attempts{% if invoice.delivery.state == 'queued' and invoice.delivery.attempts %} · Next retry {{ invoice.delivery.next_at|stamp }}{% endif %}</small>{% endif %}
                     {% if invoice.delivery.state == 'failed' %}
@@ -78,7 +78,7 @@
                   {% if archived %}<small><a class="text-link" href="{{ url_for('billing.archive_detail', invoice_id=invoice._id) }}">View record</a></small>
                   {% else %}
                     {% if invoice.delivery.state != 'sending' %}<small><a class="text-link" href="{{ url_for('billing.edit', invoice_id=invoice._id) }}">Edit invoice</a></small>{% endif %}
-                    {% if invoice.delivery.state in ['sent', 'draft', 'skipped'] %}<form method="post" action="{{ url_for('billing.resend', invoice_id=invoice._id) }}">{{ csrf() }}<button class="button secondary compact">Resend PDF</button></form>{% endif %}
+                    {% if invoice.delivery.state in ['sent', 'draft', 'skipped'] %}<form method="post" action="{{ url_for('billing.resend', invoice_id=invoice._id) }}">{{ csrf() }}<button class="button secondary compact">{{ 'Send PDF' if invoice.delivery.state == 'draft' else 'Resend PDF' }}</button></form>{% endif %}
                   {% endif %}
                 {% endif %}
               </td>

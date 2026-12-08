@@ -1,0 +1,4 @@
+#!/bin/sh
+set -eu
+cd "$(dirname "$0")/.."
+exec docker compose run --rm -T --no-deps -e LESSON_DESK_MCP_TOKEN web python -m portal.mcp_server

@@ -14,7 +14,7 @@ from pymongo import ReturnDocument
 
 from .core import (
     FINAL_STATUSES, Problem, atomic, boundary, date_field, db, email_enabled, email_field, int_field, local_datetime, lock_accounts,
-    day_label, money, now, object_id, people, requires, text_field, zone,
+    day_label, money, now, object_id, people, preferences, requires, stamp, text_field, zone,
 )
 from .invoice_pdf import invoice_pdf
 from .invoice_archive import SOURCE as ARCHIVE_SOURCE
@@ -22,7 +22,8 @@ from .email_notifications import invoice_key, message_preview, save_preview, syn
 
 bp = Blueprint("billing", __name__)
 INVOICE_STATUSES = {"unpaid": "Not paid", "paid": "Paid", "overdue": "Overdue"}
-INVOICE_LIST_FIELDS = {"pdf": 0, "lines": 0, "supplier": 0, "edit_history": 0, "legacy_versions": 0}
+INVOICE_LIST_FIELDS = {"pdf": 0, "lines": 0, "supplier": 0, "email_feedback": 0,
+                       "edit_history": 0, "legacy_versions": 0}
 MAX_DELIVERY_ATTEMPTS = 3
 
 
@@ -44,7 +45,7 @@ def delivery_reason(invoice):
     if state == "sending":
         return "The email worker is sending this invoice."
     if state == "draft":
-        return "Invoice updated. Choose Resend PDF when it is ready to email."
+        return delivery.get("reason") or "Review the invoice email feedback, then send it."
     if state == "skipped":
         return delivery.get("reason") or "The recipient disabled invoice emails."
     if state == "failed":
@@ -134,7 +135,8 @@ def generate(tutor_id, parent_id):
 
         lessons = list(database.lessons.find(
             {**uninvoiced(tutor_id), "billing_parent_id": parent_id},
-            {"student_id": 1, "start_at": 1, "end_at": 1, "rate_cents": 1, "charge": 1, "topic": 1},
+            {"student_id": 1, "start_at": 1, "end_at": 1, "rate_cents": 1, "charge": 1, "topic": 1,
+             "status": 1, "parent_feedback": 1, "student_feedback": 1, "feedback": 1},
             session=transaction,
         ).sort([("start_at", 1), ("_id", 1)]))
         if not lessons:
@@ -154,8 +156,19 @@ def generate(tutor_id, parent_id):
             **({"topic": lesson["topic"]} if lesson.get("topic") else {}),
             "start_at": lesson["start_at"], "end_at": lesson["end_at"],
             "amount_cents": lesson["rate_cents"] if lesson["charge"] else 0,
+            "feedback": lesson.get("parent_feedback") or lesson.get("feedback") or (
+                "Lesson completed." if lesson["status"] == "completed" else
+                "Student did not attend." if lesson["status"] == "did_not_attend" else "Lesson cancelled."
+            ),
         } for lesson in lessons]
         total = sum(line["amount_cents"] for line in lines)
+        feedback = "\n\n".join(
+            f"{names[lesson['student_id']]['name']} · {stamp(lesson['start_at'], 'full')}: "
+            + (lesson.get("parent_feedback") or lesson.get("feedback") or
+               ("Lesson completed." if lesson["status"] == "completed" else
+                "Student did not attend." if lesson["status"] == "did_not_attend" else "Lesson cancelled."))
+            for lesson in lessons
+        )[:12000]
         invoice = {
             "_id": ObjectId(), "number": f"INV-{local_day.year}-{sequence:05d}",
             "source": "lesson-desk",
@@ -163,9 +176,11 @@ def generate(tutor_id, parent_id):
             "supplier": supplier, "recipient": {"name": parent["name"], "email": parent["email"]},
             "issued_at": issued_at, "due_on": due_on.isoformat(),
             "due_at": boundary(due_on + timedelta(days=1)),
-            "currency": "AUD", "lines": lines, "total_cents": total,
+            "timezone": zone().key, "time_format": preferences().get("time_format", "12"),
+            "currency": "AUD", "lines": lines, "total_cents": total, "email_feedback": feedback,
             "status": "unpaid" if total else "paid",
-            "delivery": {"state": "queued", "next_at": issued_at, "attempts": 0},
+            "delivery": {"state": "draft", "attempts": 0,
+                         "reason": "Review the invoice email feedback, then send it."},
         }
         invoice["pdf"] = Binary(invoice_pdf(invoice))
         database.invoices.insert_one(invoice, session=transaction)
@@ -191,6 +206,8 @@ def refresh_overdue(scope=None):
 def index():
     role = g.user["role"]
     scope = {} if role == "admin" else {f"{role}_id": g.user["_id"]}
+    if role == "parent":
+        scope["delivery.state"] = {"$ne": "draft"}
     refresh_overdue(scope)
     invoices = list(db().invoices.find(scope, INVOICE_LIST_FIELDS).sort("issued_at", -1))
     for invoice in invoices:
@@ -214,16 +231,19 @@ def index():
 @bp.post("/invoices")
 @requires("tutor")
 def create():
-    generate(g.user["_id"], object_id(request.form.get("parent_id")))
-    flash("Invoice created and queued for email delivery.")
-    return redirect(url_for("billing.index"), code=303)
+    invoice_id = generate(g.user["_id"], object_id(request.form.get("parent_id")))
+    flash("Invoice created. Review the lesson feedback and send it when ready.")
+    return redirect(url_for("billing.edit", invoice_id=invoice_id), code=303)
 
 
 @bp.get("/invoices/<invoice_id>/pdf")
 @requires("admin", "tutor", "parent")
 def download(invoice_id):
+    access = {} if g.user["role"] == "admin" else {f"{g.user['role']}_id": g.user["_id"]}
+    if g.user["role"] == "parent":
+        access["delivery.state"] = {"$ne": "draft"}
     invoice = db().invoices.find_one(
-        {"_id": object_id(invoice_id), **({} if g.user["role"] == "admin" else {f"{g.user['role']}_id": g.user["_id"]})},
+        {"_id": object_id(invoice_id), **access},
     )
     if not invoice:
         abort(404)
@@ -291,13 +311,39 @@ def invoice_amount(value, *, adjustment=False):
     return int(Decimal(value.strip()) * 100)
 
 
+def invoice_feedback_context(invoice):
+    """The saved invoice times and current lesson evidence shown to the editor and AI."""
+    lesson_ids = [line["lesson_id"] for line in invoice.get("lines", []) if line.get("lesson_id")]
+    lessons = {row["_id"]: row for row in db().lessons.find({"_id": {"$in": lesson_ids}}, {
+        "title": 1, "status": 1, "lesson_plan": 1, "parent_feedback": 1,
+        "student_feedback": 1, "feedback": 1, "cancellation_reason": 1,
+    })} if lesson_ids else {}
+    result = []
+    for index, line in enumerate(invoice.get("lines", [])):
+        if "start_at" not in line or "end_at" not in line:
+            continue
+        lesson = lessons.get(line.get("lesson_id"), {})
+        result.append({
+            "line_index": index, "student": line.get("student", ""), "topic": line.get("topic", ""),
+            "start_at": line["start_at"], "end_at": line["end_at"],
+            "title": lesson.get("title", ""), "status": lesson.get("status", "manual"),
+            "lesson_plan": lesson.get("lesson_plan", ""),
+            "parent_feedback": lesson.get("parent_feedback", ""),
+            "student_feedback": lesson.get("student_feedback", lesson.get("feedback", "")),
+            "invoice_feedback": line.get("feedback", ""),
+            "cancellation_reason": lesson.get("cancellation_reason", ""),
+        })
+    return result
+
+
 def queue_invoice_delivery(invoice, timestamp):
     delivery = dict(invoice.get("delivery", {}))
     for key in ("lease", "lease_until", "sent_at", "last_error", "last_error_at"):
         delivery.pop(key, None)
     delivery.update(
         state="queued", attempts=0, next_at=timestamp,
-        reason="A revised invoice was queued for delivery." if invoice.get("revision") else "Invoice queued for resending.",
+        reason="Invoice queued for delivery." if not invoice.get("delivery", {}).get("total_attempts") else
+               "A revised invoice was queued for delivery.",
         requested_by=g.user["_id"], requested_at=timestamp, message_id=secrets.token_hex(16),
     )
     return delivery
@@ -307,7 +353,9 @@ def queue_invoice_delivery(invoice, timestamp):
 @requires("admin", "tutor")
 def edit(invoice_id):
     invoice = editable_invoice(invoice_id)
-    return render_template("invoice_edit.html", invoice=invoice, statuses=INVOICE_STATUSES)
+    return render_template("invoice_edit.html", invoice=invoice, statuses=INVOICE_STATUSES,
+                           feedback_context=invoice_feedback_context(invoice),
+                           ai_available=bool(current_app.config.get("OPENROUTER_API_KEY")))
 
 
 @bp.post("/invoices/<invoice_id>/edit")
@@ -341,20 +389,28 @@ def save_edit(invoice_id):
         "payment": text_field(request.form, "payment", "payment instructions", limit=600),
     })
     note = text_field(request.form, "note", "the invoice note", limit=1000)
+    email_feedback = text_field(request.form, "email_feedback", "the invoice email feedback", limit=12000)
+    if action == "send" and not email_feedback:
+        raise Problem("Write invoice email feedback before sending it.")
     lines = []
     for index, original in enumerate(invoice["lines"]):
         prefix = f"line_{index}_"
         if not original.get("lesson_id") and request.form.get(prefix + "remove") == "yes":
             continue
         line = dict(original)
-        line["amount_cents"] = invoice_amount(request.form.get(prefix + "amount", ""), adjustment=not original.get("lesson_id"))
-        if original.get("lesson_id"):
+        timed = bool(original.get("lesson_id") or original.get("manual_lesson"))
+        line["amount_cents"] = invoice_amount(request.form.get(prefix + "amount", ""), adjustment=not timed)
+        if timed:
             line["student"] = text_field(request.form, prefix + "student", "the student name", limit=100, required=True)
             line["topic"] = text_field(request.form, prefix + "topic", "the topic", limit=100)
             line["start_at"] = local_datetime(request.form.get(prefix + "start", ""))
             line["end_at"] = local_datetime(request.form.get(prefix + "end", ""))
             if line["end_at"] <= line["start_at"]:
                 raise Problem("Each invoice line must end after its start time.")
+            if original.get("lesson_id") and prefix + "feedback" in request.form:
+                line["feedback"] = text_field(request.form, prefix + "feedback", "feedback for this lesson", limit=4000)
+            if original.get("manual_lesson"):
+                line["feedback"] = text_field(request.form, prefix + "feedback", "feedback for this manual lesson", limit=4000, required=True)
         else:
             line["description"] = text_field(request.form, prefix + "description", "an adjustment description", limit=300, required=True)
         lines.append(line)
@@ -366,6 +422,21 @@ def save_edit(invoice_id):
         if len(lines) >= 500:
             raise Problem("An invoice can contain up to 500 lines.")
         lines.append({"description": adjustment, "amount_cents": invoice_amount(adjustment_amount, adjustment=True)})
+    manual = {key: request.form.get("manual_" + key, "").strip() for key in
+              ("student", "topic", "start", "end", "amount", "feedback")}
+    if any(manual.values()):
+        if len(lines) >= 500:
+            raise Problem("An invoice can contain up to 500 lines.")
+        start = local_datetime(manual["start"])
+        end = local_datetime(manual["end"])
+        if end <= start:
+            raise Problem("Each invoice line must end after its start time.")
+        lines.append({"manual_lesson": True,
+                      "student": text_field(manual, "student", "the student name", limit=100, required=True),
+                      "topic": text_field(manual, "topic", "the topic", limit=100),
+                      "start_at": start, "end_at": end,
+                      "amount_cents": invoice_amount(manual["amount"]),
+                      "feedback": text_field(manual, "feedback", "feedback for this manual lesson", limit=4000, required=True)})
     total = sum(line["amount_cents"] for line in lines)
     if total < 0:
         raise Problem("The invoice total cannot be negative.")
@@ -381,6 +452,7 @@ def save_edit(invoice_id):
     changes = {
         "recipient": recipient, "supplier": supplier, "due_on": due_on.isoformat(), "due_at": due_at,
         "lines": lines, "total_cents": total, "status": status, "note": note,
+        "email_feedback": email_feedback,
         "revision": revision + 1, "edited_at": timestamp, "edited_by": g.user["_id"],
         "paid_at": (invoice.get("paid_at") or timestamp) if status == "paid" else None,
     }
@@ -395,7 +467,7 @@ def save_edit(invoice_id):
             delivery.pop(key, None)
     changes["delivery"] = delivery
     history = {key: invoice[key] for key in (
-        "recipient", "supplier", "due_on", "lines", "total_cents", "status", "note",
+        "recipient", "supplier", "due_on", "lines", "total_cents", "status", "note", "email_feedback",
     ) if key in invoice}
     history.update(revision=revision, replaced_at=timestamp, replaced_by=g.user["_id"])
     def persist(transaction):
@@ -410,7 +482,8 @@ def save_edit(invoice_id):
             sync_invoice({**invoice, **changes}, session=transaction)
 
     atomic(persist)
-    flash("Invoice updated and queued for email delivery." if action == "send" else "Invoice updated. You can resend the revised PDF from invoice history.")
+    flash("Invoice updated and queued for email delivery." if action == "send" else
+          "Invoice updated. Send the revised PDF from invoice history when ready.")
     return redirect(url_for("billing.index"), code=303)
 
 
@@ -418,6 +491,8 @@ def save_edit(invoice_id):
 @requires("admin", "tutor")
 def resend(invoice_id):
     invoice = editable_invoice(invoice_id)
+    if not invoice.get("email_feedback"):
+        raise Problem("Write invoice email feedback before sending it.")
     state = invoice.get("delivery", {}).get("state", "queued")
     if state in {"queued", "sending"}:
         raise Problem("This invoice is already queued or being emailed. Wait for delivery to finish.", 409)
@@ -497,19 +572,36 @@ def invoice_message(invoice):
     delivery_id = invoice.get("delivery", {}).get("message_id", "original")
     message["Message-ID"] = f"<invoice-{invoice['_id']}-{delivery_id}@{config['AUTH0_DOMAIN']}>"
     message["Subject"] = f"Lesson invoice {invoice['number']}"
+    lesson_lines = [line for line in invoice.get("lines", []) if line.get("start_at") and line.get("end_at")]
+    invoice_zone = invoice.get("timezone") or config.get("APP_TIMEZONE", "Asia/Shanghai")
+    time_user = {"preferences": {"timezone": invoice_zone, "time_format": invoice.get("time_format", "12")}}
+    def time_label(value, style):
+        return stamp(value, style, user=time_user)
+    times = "".join(
+        f"- {line.get('student', 'Lesson')}" + (f" · {line['topic']}" if line.get("topic") else "")
+        + f": {time_label(line['start_at'], 'full')} to "
+        f"{time_label(line['end_at'], 'time')} ({money(line['amount_cents'])})\n"
+        + (f"  Feedback: {line['feedback']}\n" if line.get("feedback") else "")
+        for line in lesson_lines
+    )
+    feedback = invoice.get("email_feedback", "")
     message.set_content(
         f"Hello {invoice['recipient']['name']},\n\n"
         f"Your lesson invoice {invoice['number']} is ready.\n\n"
         f"Total: {money(invoice['total_cents'])} {invoice['currency']}\n"
         f"Payment due: {day_label(invoice['due_on'])}\n\n"
-        f"Download invoice PDF: {download_url}\n"
+        + (f"Lesson times ({invoice_zone}):\n{times}\n" if times else "")
+        + (f"Lesson feedback:\n{feedback}\n\n" if feedback else "")
+        + f"Download invoice PDF: {download_url}\n"
         "Sign in with your parent account to download your invoice.\n\n"
         f"For more information, please visit the website: {website_url}\n"
         "If you have any questions, please feel free to reach out by replying to this email.\n\n"
         f"{invoice['supplier']['name']}\n"
     )
     message.add_alternative(render_template(
-        "email/invoice.html", invoice=invoice, website_url=website_url, download_url=download_url,
+        "email/invoice.html", invoice=invoice, lesson_lines=lesson_lines,
+        time_zone=invoice_zone, format_lesson_time=time_label,
+        website_url=website_url, download_url=download_url,
     ), subtype="html")
     return message
 
@@ -568,7 +660,7 @@ def deliver_next():
          "$inc": {"delivery.attempts": 1, "delivery.total_attempts": 1}},
         sort=[("delivery.next_at", 1)],
         projection={"number": 1, "delivery": 1, "recipient": 1, "supplier": 1, "parent_id": 1, "issued_at": 1,
-                    "total_cents": 1, "currency": 1, "due_on": 1},
+                    "total_cents": 1, "currency": 1, "due_on": 1, "lines": 1, "email_feedback": 1},
         return_document=ReturnDocument.AFTER,
     )
     if not invoice:

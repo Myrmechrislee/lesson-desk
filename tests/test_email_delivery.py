@@ -15,6 +15,9 @@ def create_invoice(app, database, users):
     lesson = lesson_record(database, users, "student", now() - timedelta(days=2))
     assert post(tutor, f"/lessons/{lesson['_id']}/outcome", status="completed", parent_feedback="Good progress").status_code == 303
     assert post(tutor, "/invoices", parent_id=str(users["parent"]["_id"])).status_code == 303
+    draft = database.invoices.find_one({})
+    assert draft["delivery"]["state"] == "draft"
+    assert post(tutor, f"/invoices/{draft['_id']}/resend").status_code == 303
     return database.invoices.find_one({})
 
 

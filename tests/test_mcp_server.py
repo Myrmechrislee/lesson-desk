@@ -48,17 +48,19 @@ def test_mcp_tools_use_account_token_and_existing_lesson_rules(app, database, us
             edited = await client.call_tool("update_invoice", {
                 "invoice_id": str(invoice["_id"]), "expected_revision": 0,
                 "patch": {"email_feedback": "Progress report for the parent.", "manual_lesson": {
-                    "student": "Student", "topic": "Practice", "start": "2026-12-01T15:00",
+                    "reference_index": 0, "start": "2026-12-01T15:00",
                     "end": "2026-12-01T16:00", "amount": "15.00",
                 }, "manual_lessons": [{
-                    "student": "Sibling", "topic": "Geometry", "start": "2026-12-02T15:00",
+                    "reference_index": 0, "start": "2026-12-02T15:00",
                     "end": "2026-12-02T16:00", "amount": "20.00",
                 }]},
             })
             assert not edited.is_error and "Progress report for the parent." in result_text(edited)
             saved = database.invoices.find_one({"_id": invoice["_id"]})
             assert saved["total_cents"] == 10000
-            assert [line["topic"] for line in saved["lines"][1:]] == ["Practice", "Geometry"]
+            assert [(line["student"], line["topic"]) for line in saved["lines"][1:]] == [
+                (saved["lines"][0]["student"], saved["lines"][0].get("topic", ""))] * 2
+            assert all("lesson_id" not in line for line in saved["lines"][1:])
             parent_issued = app.test_cli_runner().invoke(args=["issue-mcp-token", "--email", users["parent"]["email"]])
             assert parent_issued.exit_code == 0
             parent_token = next(line.split(": ", 1)[1] for line in parent_issued.output.splitlines()

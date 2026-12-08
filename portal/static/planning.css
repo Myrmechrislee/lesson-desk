@@ -44,5 +44,16 @@
 @keyframes plan-spin { to { transform:rotate(360deg); } }
 .ai-draft { border:1px solid #cbdccc; background:#f3f8f3; padding:1rem; border-radius:10px; }
 .ai-draft pre { white-space:pre-wrap; overflow-wrap:anywhere; max-height:350px; overflow:auto; font:inherit; line-height:1.65; }
+.invoice-manual-heading,.invoice-manual-card-head { display:flex; align-items:start; justify-content:space-between; gap:1rem; }
+.invoice-manual-heading p { margin:.4rem 0 0; max-width:62ch; }
+.invoice-manual-heading .button,.invoice-manual-card-head .button { flex:0 0 auto; }
+.invoice-manual-card,.invoice-manual-deleted { border:1px solid var(--line); border-radius:12px; padding:1rem 1.15rem; background:var(--mist); }
+.invoice-manual-card-head { align-items:center; }
+.invoice-manual-card-head h3 { margin:0; font-size:.95rem; }
+.invoice-manual-identity { display:grid; gap:.2rem; }
+.invoice-manual-identity strong { font-size:.92rem; }
+.invoice-manual-new { display:grid; gap:1rem; }
+.invoice-manual-deleted { display:flex; align-items:center; justify-content:space-between; gap:1rem; border:0; padding:0; }
 @media (prefers-reduced-motion:reduce) { .ai-spinner { animation-duration:2s; }.course-timeline { scroll-behavior:auto; } }
 @media(max-width:800px) { .planning-columns { grid-template-columns:1fr; }.lesson-course-timeline { padding-left:0; border-left:0; border-top:1px solid #e1e7e2; padding-top:1rem; } }
+@media(max-width:600px) { .invoice-manual-heading,.invoice-manual-card-head { flex-wrap:wrap; }.invoice-manual-heading .button { width:100%; } }

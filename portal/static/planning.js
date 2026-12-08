@@ -158,63 +158,55 @@
     });
   });
   document.querySelectorAll('[data-manual-lessons]').forEach(section => {
-    const first = section.querySelector('[data-manual-row]');
+    const template = section.querySelector('[data-manual-row-template]');
+    const list = section.querySelector('[data-manual-list]');
     const count = section.querySelector('[data-manual-count]');
     const add = section.querySelector('[data-manual-add-row]');
-    const names = ['student', 'topic', 'start', 'end', 'amount'];
-    const fill = (row, select) => {
-      const option = select.selectedOptions[0];
-      names.forEach(name => {
-        const input = row.querySelector(`[name$="_${name}"]`);
-        input.value = select.value === 'custom' ? '' : option.dataset[name] || '';
-        input.dispatchEvent(new Event('input', { bubbles:true }));
+    const updateRows = () => {
+      const rows = list.querySelectorAll('[data-manual-row]');
+      rows.forEach((row, index) => row.querySelectorAll('[name]').forEach(field => {
+        field.name = field.name.replace(/^manual_(?:\d+|__INDEX__)_/, `manual_${index}_`);
+      }));
+      count.value = String(rows.length);
+      add.disabled = rows.length >= 500;
+    };
+    const markDeleted = (card, deleted) => {
+      const fields = card.querySelector('[data-existing-manual-fields]');
+      fields.hidden = deleted;
+      card.querySelector('[data-manual-deleted]').hidden = !deleted;
+      card.querySelector('[data-manual-remove-input]').value = deleted ? 'yes' : 'no';
+      fields.querySelectorAll('input, select').forEach(input => {
+        input.disabled = deleted;
       });
     };
-    const requireIncluded = row => {
-      const included = row.querySelector('[data-manual-include]').checked;
-      row.querySelectorAll('[name$="_student"], [name$="_start"], [name$="_end"], [name$="_amount"]').forEach(input => {
-        input.required = included;
-      });
-    };
-    section.addEventListener('change', event => {
-      const row = event.target.closest('[data-manual-row]');
-      if (!row) return;
-      if (event.target.matches('[data-manual-template]')) fill(row, event.target);
-      if (event.target.matches('[data-manual-include]')) requireIncluded(row);
-    });
     section.addEventListener('click', event => {
-      if (!event.target.matches('[data-manual-remove]')) return;
-      event.target.closest('[data-manual-row]').remove();
+      if (event.target.matches('[data-manual-delete]')) {
+        markDeleted(event.target.closest('[data-existing-manual]'), true);
+      } else if (event.target.matches('[data-manual-undo]')) {
+        markDeleted(event.target.closest('[data-existing-manual]'), false);
+      } else if (event.target.matches('[data-manual-remove]')) {
+        event.target.closest('[data-manual-row]').remove();
+        updateRows();
+        add.focus();
+      }
+    });
+    section.addEventListener('change', event => {
+      if (!event.target.matches('[data-manual-reference]')) return;
+      const select = event.target;
+      const amount = select.closest('[data-manual-row]')?.querySelector('[data-manual-amount]');
+      if (!amount) return;
+      const next = select.selectedOptions[0].dataset.amount;
+      if (amount.value === select.dataset.defaultAmount) amount.value = next;
+      select.dataset.defaultAmount = next;
     });
     add.addEventListener('click', () => {
-      const index = Number(count.value);
-      if (index >= 500) return;
-      if (index === 1) {
-        first.querySelector('[data-manual-include]').checked = true;
-        requireIncluded(first);
-      }
-      const used = new Set(Array.from(section.querySelectorAll('[data-manual-template]'), select => select.value));
-      const row = first.cloneNode(true);
-      row.querySelectorAll('[name]').forEach(input => {
-        input.name = input.name.replace(/^manual_0_/, `manual_${index}_`);
-      });
-      row.querySelector('[data-manual-title]').textContent = `Lesson time ${index + 1}`;
-      const remove = row.querySelector('[data-manual-remove]');
-      remove.hidden = false;
-      remove.setAttribute('aria-label', `Remove lesson time ${index + 1}`);
-      const select = row.querySelector('[data-manual-template]');
-      if (select) {
-        select.value = Array.from(select.options).find(option => option.value !== 'custom' && !used.has(option.value))?.value || 'custom';
-        fill(row, select);
-      } else {
-        names.forEach(name => { row.querySelector(`[name$="_${name}"]`).value = ''; });
-      }
-      row.querySelector('[data-manual-include]').checked = true;
-      requireIncluded(row);
-      add.before(row);
-      count.value = String(index + 1);
-      if (index + 1 >= 500) add.disabled = true;
-      row.querySelector('[name$="_student"]').focus();
+      if (Number(count.value) >= 500) return;
+      const row = template.content.firstElementChild.cloneNode(true);
+      const select = row.querySelector('[data-manual-reference]');
+      if (select) select.dataset.defaultAmount = select.selectedOptions[0].dataset.amount;
+      list.append(row);
+      updateRows();
+      row.querySelector('[name$="_start"]').focus();
     });
   });
 })();

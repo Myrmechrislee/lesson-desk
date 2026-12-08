@@ -1,5 +1,17 @@
 {% extends 'base.html' %}
 {% from 'ui.html' import csrf, header, back %}
+{% macro manual_identity(name, selected) %}
+  {% if manual_choices|length > 1 %}
+    <label>Student and topic
+      <select name="{{ name }}" data-manual-reference required>
+        {% for choice in manual_choices %}<option value="{{ choice.index }}" data-amount="{{ '%.2f'|format(choice.amount_cents / 100) }}" {% if choice.index == selected %}selected{% endif %}>{{ choice.student }} · {{ choice.topic or 'Lesson' }}</option>{% endfor %}
+      </select>
+    </label>
+  {% elif manual_choices %}
+    <input type="hidden" name="{{ name }}" value="{{ manual_choices[0].index }}">
+    <div class="invoice-manual-identity"><span class="meta">Student and topic</span><strong>{{ manual_choices[0].student }} · {{ manual_choices[0].topic or 'Lesson' }}</strong></div>
+  {% endif %}
+{% endmacro %}
 {% block title %}Edit {{ invoice.number }} · Lesson Desk{% endblock %}
 {% block content %}
 {{ back(url_for('billing.index'), 'Invoices') }}
@@ -75,55 +87,76 @@
     </details>
     {% endif %}
   </section>
-  {% for line in invoice.lines %}
-  {% set prefix = 'line_' ~ loop.index0 ~ '_' %}
+  {% for index in range(invoice.lines|length) %}
+  {% set line = invoice.lines[index] %}
+  {% set prefix = 'line_' ~ index ~ '_' %}
+  {% if line.lesson_id %}
   <section class="panel form-panel form-stack">
-    <h2>{{ 'Lesson' if line.lesson_id or line.manual_lesson else 'Adjustment' }} {{ loop.index }}{% if line.manual_lesson %} <span class="meta">(manual)</span>{% endif %}</h2>
-    {% if line.lesson_id or line.manual_lesson %}
-      <div class="fields two">
-        <label>Student name<input name="{{ prefix }}student" maxlength="100" value="{{ line.student }}" required></label>
-        <label>Topic<input name="{{ prefix }}topic" maxlength="100" value="{{ line.topic or '' }}"></label>
-      </div>
-      <div class="fields two">
-        <label>Starts · {{ zone_name }}<input name="{{ prefix }}start" type="datetime-local" value="{{ line.start_at|stamp('input') }}" required></label>
-        <label>Ends · {{ zone_name }}<input name="{{ prefix }}end" type="datetime-local" value="{{ line.end_at|stamp('input') }}" required></label>
-      </div>
-      {% if line.manual_lesson %}<label class="check-label"><input type="checkbox" name="{{ prefix }}remove" value="yes"> Remove this manual lesson</label>{% endif %}
-    {% else %}
-      <label>Description<input name="{{ prefix }}description" maxlength="300" value="{{ line.description }}" required></label>
-      <label class="check-label"><input type="checkbox" name="{{ prefix }}remove" value="yes"> Remove this adjustment</label>
-    {% endif %}
-    <label>Amount (AUD)<input name="{{ prefix }}amount" type="number" step="0.01" min="{{ '0' if line.lesson_id or line.manual_lesson else '-99999.99' }}" max="99999.99" value="{{ '%.2f'|format(line.amount_cents / 100) }}" required></label>
+    <h2>Lesson {{ index + 1 }}</h2>
+    <div class="fields two">
+      <label>Student name<input name="{{ prefix }}student" maxlength="100" value="{{ line.student }}" required></label>
+      <label>Topic<input name="{{ prefix }}topic" maxlength="100" value="{{ line.topic or '' }}"></label>
+    </div>
+    <div class="fields two">
+      <label>Starts · {{ zone_name }}<input name="{{ prefix }}start" type="datetime-local" value="{{ line.start_at|stamp('input') }}" required></label>
+      <label>Ends · {{ zone_name }}<input name="{{ prefix }}end" type="datetime-local" value="{{ line.end_at|stamp('input') }}" required></label>
+    </div>
+    <label>Amount (AUD)<input name="{{ prefix }}amount" type="number" step="0.01" min="0" max="99999.99" value="{{ '%.2f'|format(line.amount_cents / 100) }}" required></label>
   </section>
+  {% endif %}
   {% endfor %}
   <section class="panel form-panel form-stack" data-manual-lessons>
-    <h2>Add lesson times</h2>
-    <p class="meta">{% if manual_templates %}Choose an assigned lesson to fill the student, topic, date, time, and rate.{% else %}There are no upcoming scheduled lessons for this family. Enter the lesson details below.{% endif %} You can edit every field. Select the checkbox to include the first time, or add more times below. Each added time appears on the PDF and in the email.</p>
-    <input type="hidden" name="manual_count" value="1" data-manual-count>
-    {% set suggested = manual_templates[0] if manual_templates else none %}
-    <div class="panel form-stack" style="padding:1rem;" data-manual-row>
-    <div class="panel-head"><h3 data-manual-title>Lesson time 1</h3><button type="button" class="text-link" data-manual-remove hidden>Remove</button></div>
-    {% if manual_templates %}
-    <label>Use assigned lesson
-      <select data-manual-template>
-        {% for item in manual_templates %}<option value="{{ loop.index0 }}" data-student="{{ item.student }}" data-topic="{{ item.topic }}" data-start="{{ item.start_at|stamp('input') }}" data-end="{{ item.end_at|stamp('input') }}" data-amount="{{ '%.2f'|format(item.amount_cents / 100) }}">{{ item.student }} · {{ item.topic or 'Lesson' }} · {{ item.start_at|stamp('full') }} · {{ item.source }}</option>{% endfor %}
-        <option value="custom">Custom values</option>
-      </select>
-    </label>
+    <div class="invoice-manual-heading">
+      <div><h2>Manual lessons</h2><p class="meta">Add lesson times directly to this invoice. They use the student and topic from its existing lessons and do not create or link a lesson record.</p></div>
+      <button type="button" class="button secondary" data-manual-add-row {% if not manual_choices %}disabled{% endif %}>Add manual lesson</button>
+    </div>
+    {% for index in range(invoice.lines|length) %}
+    {% set line = invoice.lines[index] %}
+    {% if line.manual_lesson %}
+    {% set prefix = 'line_' ~ index ~ '_' %}
+    <div class="invoice-manual-card" data-existing-manual>
+      <input type="hidden" name="{{ prefix }}remove" value="no" data-manual-remove-input>
+      <div class="form-stack" data-existing-manual-fields>
+        <div class="invoice-manual-card-head"><h3>Manual lesson · {{ line.start_at|stamp('date') }}</h3><button type="button" class="button danger compact" data-manual-delete>Delete lesson</button></div>
+        {{ manual_identity(prefix ~ 'reference', manual_references[index]) }}
+        {% if index in manual_mismatches %}<p class="meta">This lesson currently has a different student or topic. Saving it will use the selection above.</p>{% endif %}
+        <div class="fields two">
+          <label>Starts · {{ zone_name }}<input name="{{ prefix }}start" type="datetime-local" value="{{ line.start_at|stamp('input') }}" required></label>
+          <label>Ends · {{ zone_name }}<input name="{{ prefix }}end" type="datetime-local" value="{{ line.end_at|stamp('input') }}" required></label>
+        </div>
+        <label>Amount (AUD)<input name="{{ prefix }}amount" type="number" step="0.01" min="0" max="99999.99" value="{{ '%.2f'|format(line.amount_cents / 100) }}" required></label>
+      </div>
+      <div class="invoice-manual-deleted" data-manual-deleted hidden><span>Manual lesson will be deleted when you save.</span><button type="button" class="button secondary compact" data-manual-undo>Undo</button></div>
+    </div>
     {% endif %}
-    <div class="fields two">
-      <label>Student name<input name="manual_0_student" maxlength="100" value="{{ suggested.student if suggested else '' }}"></label>
-      <label>Topic<input name="manual_0_topic" maxlength="100" value="{{ suggested.topic if suggested else '' }}"></label>
-    </div>
-    <div class="fields two">
-      <label>Starts · {{ zone_name }}<input name="manual_0_start" type="datetime-local" value="{{ suggested.start_at|stamp('input') if suggested else '' }}"></label>
-      <label>Ends · {{ zone_name }}<input name="manual_0_end" type="datetime-local" value="{{ suggested.end_at|stamp('input') if suggested else '' }}"></label>
-    </div>
-    <label>Amount (AUD)<input name="manual_0_amount" type="number" step="0.01" min="0" max="99999.99" value="{{ '%.2f'|format(suggested.amount_cents / 100) if suggested else '' }}"></label>
-    <label class="check-label"><input type="checkbox" name="manual_0_add" value="yes" data-manual-include> Include this lesson time</label>
-    </div>
-    <button type="button" class="button secondary" data-manual-add-row>Add another lesson time</button>
+    {% endfor %}
+    <div class="invoice-manual-new" data-manual-list></div>
+    <input type="hidden" name="manual_count" value="0" data-manual-count>
+    <template data-manual-row-template>
+      <div class="invoice-manual-card form-stack" data-manual-row>
+        <div class="invoice-manual-card-head"><h3>New manual lesson</h3><button type="button" class="button danger compact" data-manual-remove>Delete lesson</button></div>
+        <input type="hidden" name="manual___INDEX___add" value="yes">
+        {{ manual_identity('manual___INDEX___reference', manual_choices[0].index if manual_choices else -1) }}
+        <div class="fields two">
+          <label>Starts · {{ zone_name }}<input name="manual___INDEX___start" type="datetime-local" required></label>
+          <label>Ends · {{ zone_name }}<input name="manual___INDEX___end" type="datetime-local" required></label>
+        </div>
+        <label>Amount (AUD)<input name="manual___INDEX___amount" type="number" step="0.01" min="0" max="99999.99" value="{{ '%.2f'|format(manual_choices[0].amount_cents / 100) if manual_choices else '' }}" data-manual-amount required></label>
+      </div>
+    </template>
   </section>
+  {% for index in range(invoice.lines|length) %}
+  {% set line = invoice.lines[index] %}
+  {% if not line.lesson_id and not line.manual_lesson %}
+  {% set prefix = 'line_' ~ index ~ '_' %}
+  <section class="panel form-panel form-stack">
+    <h2>Adjustment {{ index + 1 }}</h2>
+    <label>Description<input name="{{ prefix }}description" maxlength="300" value="{{ line.description }}" required></label>
+    <label class="check-label"><input type="checkbox" name="{{ prefix }}remove" value="yes"> Remove this adjustment</label>
+    <label>Amount (AUD)<input name="{{ prefix }}amount" type="number" step="0.01" min="-99999.99" max="99999.99" value="{{ '%.2f'|format(line.amount_cents / 100) }}" required></label>
+  </section>
+  {% endif %}
+  {% endfor %}
   <section class="panel form-panel form-stack">
     <h2>Add an adjustment <span class="meta">(optional)</span></h2>
     <div class="fields two">

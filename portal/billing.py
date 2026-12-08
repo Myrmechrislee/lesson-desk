@@ -393,35 +393,25 @@ def invoice_homework_context(invoice, lessons):
     return {"assignments": assignments, "truncated": len(rows) > 100}
 
 
-def manual_lesson_templates(invoice):
-    """Offer upcoming scheduled occurrences for new invoice lesson times."""
-    children = list(db().users.find({
-        "parent_id": invoice["parent_id"], "role": "student", "active": True,
-    }, {"name": 1}))
-    names = {child["_id"]: child["name"] for child in children}
-    scheduled = db().lessons.find({
-        "tutor_id": invoice["tutor_id"], "student_id": {"$in": list(names)},
-        "status": "scheduled", "start_at": {"$gte": now()},
-    }, {"student_id": 1, "topic_id": 1, "topic": 1, "title": 1, "start_at": 1, "end_at": 1,
-        "rate_cents": 1, "series_id": 1}).sort("start_at", 1).limit(250)
-    enrollments = list(db().enrollments.find({
-        "tutor_id": invoice["tutor_id"], "student_id": {"$in": list(names)},
-    }, {"student_id": 1, "topic": 1}))
-    topic_names = {row["_id"]: row.get("topic", "General lessons") for row in enrollments}
-    single_topic = {}
-    for row in enrollments:
-        single_topic.setdefault(row["student_id"], []).append(row.get("topic", "General lessons"))
-    templates = []
-    for row in scheduled:
-        topic = row.get("topic") or topic_names.get(row.get("topic_id")) or (
-            single_topic[row["student_id"]][0] if len(single_topic.get(row["student_id"], [])) == 1 else ""
-        ) or row.get("title", "")
-        templates.append({"student": names[row["student_id"]], "topic": topic,
-                          "start_at": row["start_at"], "end_at": row["end_at"],
-                          "amount_cents": row["rate_cents"],
-                          "source": "Weekly booking" if row.get("series_id") else "Scheduled lesson"})
-    templates.sort(key=lambda item: (item["source"] != "Weekly booking", item["start_at"]))
-    return templates[:50]
+def manual_lesson_choices(invoice):
+    """Use the student and topic pairs already billed on linked lesson lines."""
+    choices = []
+    seen = set()
+    for index, line in enumerate(invoice["lines"]):
+        if not line.get("lesson_id"):
+            continue
+        pair = (line["student"], line.get("topic", ""))
+        if pair not in seen:
+            seen.add(pair)
+            choices.append({"index": index, "student": pair[0], "topic": pair[1],
+                            "amount_cents": line["amount_cents"]})
+    return choices
+
+
+def manual_lesson_reference(line, choices):
+    pair = (line.get("student"), line.get("topic", ""))
+    return next((choice["index"] for choice in choices
+                 if (choice["student"], choice["topic"]) == pair), choices[0]["index"])
 
 
 def queue_invoice_delivery(invoice, timestamp):
@@ -442,10 +432,21 @@ def queue_invoice_delivery(invoice, timestamp):
 def edit(invoice_id):
     invoice = editable_invoice(invoice_id)
     feedback_context = invoice_feedback_context(invoice, with_board_notes=True)
+    manual_choices = manual_lesson_choices(invoice)
+    manual_references = {
+        index: manual_lesson_reference(line, manual_choices)
+        for index, line in enumerate(invoice["lines"]) if line.get("manual_lesson")
+    } if manual_choices else {}
+    valid_pairs = {(choice["student"], choice["topic"]) for choice in manual_choices}
+    manual_mismatches = {
+        index for index, line in enumerate(invoice["lines"])
+        if line.get("manual_lesson") and (line.get("student"), line.get("topic", "")) not in valid_pairs
+    }
     return render_template("invoice_edit.html", invoice=invoice, statuses=INVOICE_STATUSES,
                            feedback_context=feedback_context,
                            homework_context=invoice_homework_context(invoice, feedback_context),
-                           manual_templates=manual_lesson_templates(invoice),
+                           manual_choices=manual_choices, manual_references=manual_references,
+                           manual_mismatches=manual_mismatches,
                            ai_available=bool(current_app.config.get("OPENROUTER_API_KEY")))
 
 
@@ -484,6 +485,8 @@ def save_edit(invoice_id):
     if action == "send" and not email_feedback:
         raise Problem("Write invoice email feedback before sending it.")
     lines = []
+    linked_identities = {}
+    manual_identities = []
     for index, original in enumerate(invoice["lines"]):
         prefix = f"line_{index}_"
         if not original.get("lesson_id") and request.form.get(prefix + "remove") == "yes":
@@ -492,8 +495,13 @@ def save_edit(invoice_id):
         timed = bool(original.get("lesson_id") or original.get("manual_lesson"))
         line["amount_cents"] = invoice_amount(request.form.get(prefix + "amount", ""), adjustment=not timed)
         if timed:
-            line["student"] = text_field(request.form, prefix + "student", "the student name", limit=100, required=True)
-            line["topic"] = text_field(request.form, prefix + "topic", "the topic", limit=100)
+            if original.get("lesson_id"):
+                line["student"] = text_field(request.form, prefix + "student", "the student name", limit=100, required=True)
+                line["topic"] = text_field(request.form, prefix + "topic", "the topic", limit=100)
+                linked_identities[index] = (line["student"], line["topic"])
+            else:
+                manual_identities.append((line, request.form.get(prefix + "reference", ""),
+                                          original.get("student", ""), original.get("topic", "")))
             line["start_at"] = local_datetime(request.form.get(prefix + "start", ""))
             line["end_at"] = local_datetime(request.form.get(prefix + "end", ""))
             if line["end_at"] <= line["start_at"]:
@@ -501,6 +509,21 @@ def save_edit(invoice_id):
         else:
             line["description"] = text_field(request.form, prefix + "description", "an adjustment description", limit=300, required=True)
         lines.append(line)
+    def linked_identity(reference, student="", topic=""):
+        if reference:
+            index = int_field({"index": reference}, "index", "the invoice lesson", 0, len(invoice["lines"]) - 1)
+            if index not in linked_identities:
+                raise Problem("Choose a lesson already on this invoice for its student and topic.")
+            return linked_identities[index]
+        match = next((pair for pair in linked_identities.values() if pair == (student, topic)), None)
+        if match:
+            return match
+        if len(set(linked_identities.values())) == 1:
+            return next(iter(linked_identities.values()))
+        raise Problem("Choose a student and topic from the lessons already on this invoice.")
+
+    for line, reference, student, topic in manual_identities:
+        line["student"], line["topic"] = linked_identity(reference, student, topic)
     adjustment = text_field(request.form, "adjustment_description", "an adjustment description", limit=300)
     adjustment_amount = request.form.get("adjustment_amount", "").strip()
     if adjustment or adjustment_amount:
@@ -526,9 +549,10 @@ def save_edit(invoice_id):
         end = local_datetime(manual["end"])
         if end <= start:
             raise Problem("Each invoice line must end after its start time.")
+        student, topic = linked_identity(request.form.get(prefix + "reference", ""),
+                                         manual["student"], manual["topic"])
         lines.append({"manual_lesson": True,
-                      "student": text_field(manual, "student", "the student name", limit=100, required=True),
-                      "topic": text_field(manual, "topic", "the topic", limit=100),
+                      "student": student, "topic": topic,
                       "start_at": start, "end_at": end,
                       "amount_cents": invoice_amount(manual["amount"])})
     total = sum(line["amount_cents"] for line in lines)

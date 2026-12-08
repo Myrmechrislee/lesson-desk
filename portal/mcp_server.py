@@ -303,7 +303,7 @@ def create_server(app=None, token=None):
     @mcp.tool()
     @guard("admin", "tutor")
     def update_invoice(invoice_id: str, expected_revision: int, patch: dict, send: bool = False) -> dict:
-        """Edit an invoice; manual_lessons accepts several new lesson times in one update, while manual_lesson accepts one."""
+        """Edit an invoice. New manual lessons inherit student/topic from a linked invoice line via reference_index."""
         invoice = billing.editable_invoice(invoice_id)
         allowed = {"recipient_name", "recipient_email", "due_on", "status", "supplier_name", "supplier_abn",
                    "supplier_email", "supplier_phone", "supplier_address", "payment", "note", "email_feedback",
@@ -331,6 +331,7 @@ def create_server(app=None, token=None):
                   "note": invoice.get("note", ""), "email_feedback": invoice.get("email_feedback", "")}
         fields.update({key: value for key, value in patch.items() if key in allowed and key not in {
             "line_updates", "manual_lesson", "manual_lessons", "adjustment", "remove_line_indexes"}})
+        manual_choices = billing.manual_lesson_choices(invoice)
         for index, line in enumerate(invoice["lines"]):
             prefix = f"line_{index}_"
             fields[prefix + "amount"] = f"{line['amount_cents'] / 100:.2f}"
@@ -338,17 +339,24 @@ def create_server(app=None, token=None):
                 fields.update({prefix + "student": line["student"], prefix + "topic": line.get("topic", ""),
                                prefix + "start": stamp(line["start_at"], "input"),
                                prefix + "end": stamp(line["end_at"], "input")})
+                if line.get("manual_lesson") and manual_choices:
+                    fields[prefix + "reference"] = str(billing.manual_lesson_reference(line, manual_choices))
             else:
                 fields[prefix + "description"] = line["description"]
         for change in patch.get("line_updates", []):
             index = change.get("index")
             if type(index) is not int or not 0 <= index < len(invoice["lines"]):
                 raise Problem("Choose an existing invoice line index.")
+            if invoice["lines"][index].get("manual_lesson") and (
+                    "student" in change or "topic" in change) and "reference_index" not in change:
+                fields.pop(f"line_{index}_reference", None)
             for key, value in change.items():
-                if key not in {"index", "amount", "student", "topic", "start", "end", "description"}:
+                if key not in {"index", "amount", "student", "topic", "start", "end", "description", "reference_index"}:
                     raise Problem("The invoice line update contains an unsupported field.")
                 if key != "index":
-                    fields[f"line_{index}_{key}"] = str(value)
+                    if key == "reference_index" and not invoice["lines"][index].get("manual_lesson"):
+                        raise Problem("Only a manual lesson can change its student and topic reference.")
+                    fields[f"line_{index}_{'reference' if key == 'reference_index' else key}"] = str(value)
         for index in patch.get("remove_line_indexes", []):
             if type(index) is not int or not 0 <= index < len(invoice["lines"]) or invoice["lines"][index].get("lesson_id"):
                 raise Problem("Only a manual lesson or adjustment can be removed.")
@@ -358,9 +366,10 @@ def create_server(app=None, token=None):
             raise Problem("An invoice can contain up to 500 lines.")
         fields["manual_count"] = str(len(manual_rows))
         for index, manual in enumerate(manual_rows):
-            if set(manual) - {"student", "topic", "start", "end", "amount"}:
+            if set(manual) - {"student", "topic", "start", "end", "amount", "reference_index"}:
                 raise Problem("The manual lesson contains an unsupported field.")
-            fields.update({f"manual_{index}_" + key: str(value) for key, value in manual.items()})
+            fields.update({f"manual_{index}_" + ("reference" if key == "reference_index" else key): str(value)
+                           for key, value in manual.items()})
             fields[f"manual_{index}_add"] = "yes"
         adjustment = patch.get("adjustment") or {}
         if adjustment:

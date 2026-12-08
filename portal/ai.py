@@ -259,8 +259,8 @@ def generate_invoice_feedback(invoice_id):
         taught = ("the student " + json.dumps(students[0], ensure_ascii=False) if len(students) == 1
                   else "the students " + json.dumps(students, ensure_ascii=False))
         result = completion("invoice_feedback", (
-            f"You are a tutor teaching {taught}. Your job is to write one general feedback message for all "
-            "the lessons on this invoice. Return JSON with one string key: email_feedback. Summarise all topics "
+            f"You are a tutor teaching {taught} (student). Your job is to write one general feedback message for all "
+            "the lessons on this invoice for the parent. Return JSON with one string key: email_feedback. Summarise all topics "
             "covered and the student's performance in each topic, both during lessons as shown by the whiteboard "
             "and in homework. Use the saved lesson plans, times, tutor feedback, whiteboard objects and indexed "
             "snapshots, homework submissions, grades and marking feedback. In a conclusion, summarise the student's "

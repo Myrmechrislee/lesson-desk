@@ -96,10 +96,13 @@
     <label>Amount (AUD)<input name="{{ prefix }}amount" type="number" step="0.01" min="{{ '0' if line.lesson_id or line.manual_lesson else '-99999.99' }}" max="99999.99" value="{{ '%.2f'|format(line.amount_cents / 100) }}" required></label>
   </section>
   {% endfor %}
-  <section class="panel form-panel form-stack">
-    <h2>Add a manual lesson time</h2>
-    <p class="meta">{% if manual_templates %}Copy a scheduled lesson's student, topic, next date and time, and rate.{% else %}There are no upcoming scheduled lessons for this family. Enter the lesson details below.{% endif %} You can edit every field. This extra time appears on the PDF and in the email after you select the checkbox below.</p>
+  <section class="panel form-panel form-stack" data-manual-lessons>
+    <h2>Add lesson times</h2>
+    <p class="meta">{% if manual_templates %}Choose an assigned lesson to fill the student, topic, date, time, and rate.{% else %}There are no upcoming scheduled lessons for this family. Enter the lesson details below.{% endif %} You can edit every field. Select the checkbox to include the first time, or add more times below. Each added time appears on the PDF and in the email.</p>
+    <input type="hidden" name="manual_count" value="1" data-manual-count>
     {% set suggested = manual_templates[0] if manual_templates else none %}
+    <div class="panel form-stack" style="padding:1rem;" data-manual-row>
+    <div class="panel-head"><h3 data-manual-title>Lesson time 1</h3><button type="button" class="text-link" data-manual-remove hidden>Remove</button></div>
     {% if manual_templates %}
     <label>Use assigned lesson
       <select data-manual-template>
@@ -109,15 +112,17 @@
     </label>
     {% endif %}
     <div class="fields two">
-      <label>Student name<input name="manual_student" maxlength="100" value="{{ suggested.student if suggested else '' }}"></label>
-      <label>Topic<input name="manual_topic" maxlength="100" value="{{ suggested.topic if suggested else '' }}"></label>
+      <label>Student name<input name="manual_0_student" maxlength="100" value="{{ suggested.student if suggested else '' }}"></label>
+      <label>Topic<input name="manual_0_topic" maxlength="100" value="{{ suggested.topic if suggested else '' }}"></label>
     </div>
     <div class="fields two">
-      <label>Starts · {{ zone_name }}<input name="manual_start" type="datetime-local" value="{{ suggested.start_at|stamp('input') if suggested else '' }}"></label>
-      <label>Ends · {{ zone_name }}<input name="manual_end" type="datetime-local" value="{{ suggested.end_at|stamp('input') if suggested else '' }}"></label>
+      <label>Starts · {{ zone_name }}<input name="manual_0_start" type="datetime-local" value="{{ suggested.start_at|stamp('input') if suggested else '' }}"></label>
+      <label>Ends · {{ zone_name }}<input name="manual_0_end" type="datetime-local" value="{{ suggested.end_at|stamp('input') if suggested else '' }}"></label>
     </div>
-    <label>Amount (AUD)<input name="manual_amount" type="number" step="0.01" min="0" max="99999.99" value="{{ '%.2f'|format(suggested.amount_cents / 100) if suggested else '' }}"></label>
-    <label class="check-label"><input type="checkbox" name="manual_add" value="yes"> Include this extra lesson time</label>
+    <label>Amount (AUD)<input name="manual_0_amount" type="number" step="0.01" min="0" max="99999.99" value="{{ '%.2f'|format(suggested.amount_cents / 100) if suggested else '' }}"></label>
+    <label class="check-label"><input type="checkbox" name="manual_0_add" value="yes" data-manual-include> Include this lesson time</label>
+    </div>
+    <button type="button" class="button secondary" data-manual-add-row>Add another lesson time</button>
   </section>
   <section class="panel form-panel form-stack">
     <h2>Add an adjustment <span class="meta">(optional)</span></h2>

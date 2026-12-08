@@ -394,7 +394,7 @@ def invoice_homework_context(invoice, lessons):
 
 
 def manual_lesson_templates(invoice):
-    """Offer the next scheduled occurrence of each assigned lesson slot."""
+    """Offer upcoming scheduled occurrences for new invoice lesson times."""
     children = list(db().users.find({
         "parent_id": invoice["parent_id"], "role": "student", "active": True,
     }, {"name": 1}))
@@ -411,14 +411,8 @@ def manual_lesson_templates(invoice):
     single_topic = {}
     for row in enrollments:
         single_topic.setdefault(row["student_id"], []).append(row.get("topic", "General lessons"))
-    templates, seen = [], set()
+    templates = []
     for row in scheduled:
-        local = row["start_at"].astimezone(zone())
-        key = (row["student_id"], str(row.get("topic_id") or row.get("topic")),
-               local.weekday(), local.hour, local.minute, row["end_at"] - row["start_at"])
-        if key in seen:
-            continue
-        seen.add(key)
         topic = row.get("topic") or topic_names.get(row.get("topic_id")) or (
             single_topic[row["student_id"]][0] if len(single_topic.get(row["student_id"], [])) == 1 else ""
         ) or row.get("title", "")
@@ -515,11 +509,19 @@ def save_edit(invoice_id):
         if len(lines) >= 500:
             raise Problem("An invoice can contain up to 500 lines.")
         lines.append({"description": adjustment, "amount_cents": invoice_amount(adjustment_amount, adjustment=True)})
-    manual = {key: request.form.get("manual_" + key, "").strip() for key in
-              ("student", "topic", "start", "end", "amount")}
-    if request.form.get("manual_add") == "yes":
+    if "manual_count" in request.form:
+        count = int_field(request.form, "manual_count", "the number of new lesson times", 0, 500)
+        manual_prefixes = [f"manual_{index}_" for index in range(count)]
+    else:
+        # Accept the previous form format for tabs opened before this update.
+        manual_prefixes = ["manual_"]
+    for prefix in manual_prefixes:
+        if request.form.get(prefix + "add") != "yes":
+            continue
         if len(lines) >= 500:
             raise Problem("An invoice can contain up to 500 lines.")
+        manual = {key: request.form.get(prefix + key, "").strip() for key in
+                  ("student", "topic", "start", "end", "amount")}
         start = local_datetime(manual["start"])
         end = local_datetime(manual["end"])
         if end <= start:

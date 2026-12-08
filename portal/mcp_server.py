@@ -303,20 +303,22 @@ def create_server(app=None, token=None):
     @mcp.tool()
     @guard("admin", "tutor")
     def update_invoice(invoice_id: str, expected_revision: int, patch: dict, send: bool = False) -> dict:
-        """Edit an invoice; patch may include contact fields, due_on, status, note, email_feedback, line_updates, manual_lesson, adjustment, and remove_line_indexes."""
+        """Edit an invoice; manual_lessons accepts several new lesson times in one update, while manual_lesson accepts one."""
         invoice = billing.editable_invoice(invoice_id)
         allowed = {"recipient_name", "recipient_email", "due_on", "status", "supplier_name", "supplier_abn",
                    "supplier_email", "supplier_phone", "supplier_address", "payment", "note", "email_feedback",
-                   "line_updates", "manual_lesson", "adjustment", "remove_line_indexes"}
+                   "line_updates", "manual_lesson", "manual_lessons", "adjustment", "remove_line_indexes"}
         if set(patch) - allowed:
             raise Problem("The invoice patch contains unsupported fields.")
         for key, value in patch.items():
-            if key not in {"line_updates", "manual_lesson", "adjustment", "remove_line_indexes"} and not isinstance(value, str):
+            if key not in {"line_updates", "manual_lesson", "manual_lessons", "adjustment", "remove_line_indexes"} and not isinstance(value, str):
                 raise Problem(f"Invoice field {key} must be text.")
         if (not isinstance(patch.get("line_updates", []), list)
                 or not all(isinstance(row, dict) for row in patch.get("line_updates", []))
                 or not isinstance(patch.get("remove_line_indexes", []), list)
                 or not isinstance(patch.get("manual_lesson", {}), dict)
+                or not isinstance(patch.get("manual_lessons", []), list)
+                or not all(isinstance(row, dict) for row in patch.get("manual_lessons", []))
                 or not isinstance(patch.get("adjustment", {}), dict)):
             raise Problem("Use lists for line updates/removals and objects for new lines.")
         supplier = invoice["supplier"]
@@ -328,7 +330,7 @@ def create_server(app=None, token=None):
                   "supplier_address": supplier.get("address", ""), "payment": supplier.get("payment", ""),
                   "note": invoice.get("note", ""), "email_feedback": invoice.get("email_feedback", "")}
         fields.update({key: value for key, value in patch.items() if key in allowed and key not in {
-            "line_updates", "manual_lesson", "adjustment", "remove_line_indexes"}})
+            "line_updates", "manual_lesson", "manual_lessons", "adjustment", "remove_line_indexes"}})
         for index, line in enumerate(invoice["lines"]):
             prefix = f"line_{index}_"
             fields[prefix + "amount"] = f"{line['amount_cents'] / 100:.2f}"
@@ -351,12 +353,15 @@ def create_server(app=None, token=None):
             if type(index) is not int or not 0 <= index < len(invoice["lines"]) or invoice["lines"][index].get("lesson_id"):
                 raise Problem("Only a manual lesson or adjustment can be removed.")
             fields[f"line_{index}_remove"] = "yes"
-        manual = patch.get("manual_lesson") or {}
-        if manual:
+        manual_rows = ([patch["manual_lesson"]] if patch.get("manual_lesson") else []) + patch.get("manual_lessons", [])
+        if len(manual_rows) > 500:
+            raise Problem("An invoice can contain up to 500 lines.")
+        fields["manual_count"] = str(len(manual_rows))
+        for index, manual in enumerate(manual_rows):
             if set(manual) - {"student", "topic", "start", "end", "amount"}:
                 raise Problem("The manual lesson contains an unsupported field.")
-            fields.update({"manual_" + key: str(value) for key, value in manual.items()})
-            fields["manual_add"] = "yes"
+            fields.update({f"manual_{index}_" + key: str(value) for key, value in manual.items()})
+            fields[f"manual_{index}_add"] = "yes"
         adjustment = patch.get("adjustment") or {}
         if adjustment:
             if set(adjustment) - {"description", "amount"}:

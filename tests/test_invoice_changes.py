@@ -172,9 +172,9 @@ def test_manual_lesson_and_email_feedback_are_saved_and_emailed(app, database, u
     tutor = sign_in(app, users["tutor"])
     path = f"/invoices/{invoice['_id']}/edit"
     assert post(tutor, path, **edit_data(invoice,
-        manual_add="yes",
-        manual_student="Student", manual_topic="Algebra", manual_start="2026-12-01T15:00",
-        manual_end="2026-12-01T16:00", manual_amount="35.00",
+        manual_count="1", manual_0_add="yes",
+        manual_0_student="Student", manual_0_topic="Algebra", manual_0_start="2026-12-01T15:00",
+        manual_0_end="2026-12-01T16:00", manual_0_amount="35.00",
         email_feedback="Both lessons focused on building algebra confidence.",
         line_0_feedback="This must remain view only.")).status_code == 303
     saved = database.invoices.find_one({"_id": invoice["_id"]})
@@ -213,29 +213,79 @@ def test_manual_lesson_autofills_from_next_weekly_booking_without_adding_on_save
     invoice = create_invoice(app, database, users)
     weekly = lesson_record(database, users, "student", now() + timedelta(days=7),
                            topic="Algebra", rate_cents=8800, series_id=ObjectId())
+    following = lesson_record(database, users, "student", weekly["start_at"] + timedelta(days=7),
+                              topic="Algebra", rate_cents=8800, series_id=weekly["series_id"])
     tutor = sign_in(app, users["tutor"])
     path = f"/invoices/{invoice['_id']}/edit"
     editor = tutor.get(path).get_data(as_text=True)
     start = (weekly["start_at"] + timedelta(hours=8)).strftime("%Y-%m-%dT%H:%M")
     end = (weekly["end_at"] + timedelta(hours=8)).strftime("%Y-%m-%dT%H:%M")
-    assert 'name="manual_student" maxlength="100" value="Student"' in editor
-    assert 'name="manual_topic" maxlength="100" value="Algebra"' in editor
-    assert f'name="manual_start" type="datetime-local" value="{start}"' in editor
-    assert f'name="manual_end" type="datetime-local" value="{end}"' in editor
-    assert 'name="manual_amount" type="number" step="0.01" min="0" max="99999.99" value="88.00"' in editor
-    assert 'data-manual-template' in editor and 'name="manual_add" value="yes"' in editor
-    prefilled = {"manual_student": "Student", "manual_topic": "Algebra", "manual_start": start,
-                 "manual_end": end, "manual_amount": "88.00"}
+    assert 'name="manual_0_student" maxlength="100" value="Student"' in editor
+    assert 'name="manual_0_topic" maxlength="100" value="Algebra"' in editor
+    assert f'name="manual_0_start" type="datetime-local" value="{start}"' in editor
+    assert f'name="manual_0_end" type="datetime-local" value="{end}"' in editor
+    assert 'name="manual_0_amount" type="number" step="0.01" min="0" max="99999.99" value="88.00"' in editor
+    assert 'data-manual-template' in editor and 'name="manual_0_add" value="yes"' in editor
+    assert 'data-manual-add-row' in editor and 'name="manual_count" value="1"' in editor
+    assert (following["start_at"] + timedelta(hours=8)).strftime("%Y-%m-%dT%H:%M") in editor
+    prefilled = {"manual_count": "1", "manual_0_student": "Student", "manual_0_topic": "Algebra",
+                 "manual_0_start": start, "manual_0_end": end, "manual_0_amount": "88.00"}
     assert post(tutor, path, **edit_data(invoice, **prefilled)).status_code == 303
     unchanged = database.invoices.find_one({"_id": invoice["_id"]})
     assert len(unchanged["lines"]) == 1
-    assert post(tutor, path, **edit_data(unchanged, manual_add="yes", **prefilled)).status_code == 303
+    assert post(tutor, path, **edit_data(unchanged, manual_0_add="yes", **prefilled)).status_code == 303
     saved = database.invoices.find_one({"_id": invoice["_id"]})
     assert saved["lines"][1]["student"] == "Student"
     assert saved["lines"][1]["topic"] == "Algebra"
     assert saved["lines"][1]["start_at"] == weekly["start_at"].replace(second=0, microsecond=0)
     assert saved["lines"][1]["end_at"] == weekly["end_at"].replace(second=0, microsecond=0)
     assert saved["lines"][1]["amount_cents"] == 8800
+
+
+def test_multiple_manual_lessons_can_be_added_in_one_edit(app, database, users):
+    from portal.billing import invoice_message
+
+    invoice = create_invoice(app, database, users)
+    tutor = sign_in(app, users["tutor"])
+    path = f"/invoices/{invoice['_id']}/edit"
+    rows = {
+        "manual_count": "3",
+        "manual_0_add": "yes", "manual_0_student": "Student", "manual_0_topic": "Algebra",
+        "manual_0_start": "2026-12-02T15:00", "manual_0_end": "2026-12-02T16:00", "manual_0_amount": "35.00",
+        "manual_1_add": "yes", "manual_1_student": "Sibling", "manual_1_topic": "Geometry",
+        "manual_1_start": "2026-12-03T17:00", "manual_1_end": "2026-12-03T18:30", "manual_1_amount": "45.50",
+        "manual_2_student": "Student", "manual_2_topic": "Unused",
+        "manual_2_start": "2026-12-04T12:00", "manual_2_end": "2026-12-04T13:00", "manual_2_amount": "99.00",
+    }
+    assert post(tutor, path, **edit_data(invoice, **rows)).status_code == 303
+    saved = database.invoices.find_one({"_id": invoice["_id"]})
+    assert len(saved["lines"]) == 3 and saved["total_cents"] == 14550
+    assert [line["student"] for line in saved["lines"][1:]] == ["Student", "Sibling"]
+    assert [line["topic"] for line in saved["lines"][1:]] == ["Algebra", "Geometry"]
+    assert [line["amount_cents"] for line in saved["lines"][1:]] == [3500, 4550]
+    assert saved["pdf"].startswith(b"%PDF")
+    app.config.update(MAIL_FROM="billing@example.test")
+    with app.app_context():
+        email = invoice_message(saved).get_body(preferencelist=("plain",)).get_content()
+    assert "Algebra" in email and "Geometry" in email and "Unused" not in email
+    assert post(tutor, path, **edit_data(saved, line_1_remove="yes")).status_code == 303
+    revised = database.invoices.find_one({"_id": invoice["_id"]})
+    assert len(revised["lines"]) == 2 and revised["total_cents"] == 11050
+
+
+def test_invalid_second_manual_lesson_does_not_save_first(app, database, users):
+    invoice = create_invoice(app, database, users)
+    tutor = sign_in(app, users["tutor"])
+    path = f"/invoices/{invoice['_id']}/edit"
+    rows = {
+        "manual_count": "2",
+        "manual_0_add": "yes", "manual_0_student": "Student", "manual_0_topic": "Algebra",
+        "manual_0_start": "2026-12-02T15:00", "manual_0_end": "2026-12-02T16:00", "manual_0_amount": "35.00",
+        "manual_1_add": "yes", "manual_1_student": "Student", "manual_1_topic": "Geometry",
+        "manual_1_start": "2026-12-03T17:00", "manual_1_end": "2026-12-03T16:00", "manual_1_amount": "45.50",
+    }
+    assert post(tutor, path, **edit_data(invoice, **rows)).status_code == 400
+    assert database.invoices.find_one({"_id": invoice["_id"]}) == invoice
 
 
 def test_invoice_ai_draft_receives_every_lesson_plan_time_and_feedback(app, database, users, monkeypatch):

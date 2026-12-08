@@ -157,16 +157,64 @@
       finally { progress.hidden = true; button.disabled = false; }
     });
   });
-  document.querySelectorAll('[data-manual-template]').forEach(select => {
-    const form = select.closest('form');
+  document.querySelectorAll('[data-manual-lessons]').forEach(section => {
+    const first = section.querySelector('[data-manual-row]');
+    const count = section.querySelector('[data-manual-count]');
+    const add = section.querySelector('[data-manual-add-row]');
     const names = ['student', 'topic', 'start', 'end', 'amount'];
-    select.addEventListener('change', () => {
+    const fill = (row, select) => {
       const option = select.selectedOptions[0];
       names.forEach(name => {
-        const input = form.querySelector(`[name="manual_${name}"]`);
+        const input = row.querySelector(`[name$="_${name}"]`);
         input.value = select.value === 'custom' ? '' : option.dataset[name] || '';
         input.dispatchEvent(new Event('input', { bubbles:true }));
       });
+    };
+    const requireIncluded = row => {
+      const included = row.querySelector('[data-manual-include]').checked;
+      row.querySelectorAll('[name$="_student"], [name$="_start"], [name$="_end"], [name$="_amount"]').forEach(input => {
+        input.required = included;
+      });
+    };
+    section.addEventListener('change', event => {
+      const row = event.target.closest('[data-manual-row]');
+      if (!row) return;
+      if (event.target.matches('[data-manual-template]')) fill(row, event.target);
+      if (event.target.matches('[data-manual-include]')) requireIncluded(row);
+    });
+    section.addEventListener('click', event => {
+      if (!event.target.matches('[data-manual-remove]')) return;
+      event.target.closest('[data-manual-row]').remove();
+    });
+    add.addEventListener('click', () => {
+      const index = Number(count.value);
+      if (index >= 500) return;
+      if (index === 1) {
+        first.querySelector('[data-manual-include]').checked = true;
+        requireIncluded(first);
+      }
+      const used = new Set(Array.from(section.querySelectorAll('[data-manual-template]'), select => select.value));
+      const row = first.cloneNode(true);
+      row.querySelectorAll('[name]').forEach(input => {
+        input.name = input.name.replace(/^manual_0_/, `manual_${index}_`);
+      });
+      row.querySelector('[data-manual-title]').textContent = `Lesson time ${index + 1}`;
+      const remove = row.querySelector('[data-manual-remove]');
+      remove.hidden = false;
+      remove.setAttribute('aria-label', `Remove lesson time ${index + 1}`);
+      const select = row.querySelector('[data-manual-template]');
+      if (select) {
+        select.value = Array.from(select.options).find(option => option.value !== 'custom' && !used.has(option.value))?.value || 'custom';
+        fill(row, select);
+      } else {
+        names.forEach(name => { row.querySelector(`[name$="_${name}"]`).value = ''; });
+      }
+      row.querySelector('[data-manual-include]').checked = true;
+      requireIncluded(row);
+      add.before(row);
+      count.value = String(index + 1);
+      if (index + 1 >= 500) add.disabled = true;
+      row.querySelector('[name$="_student"]').focus();
     });
   });
 })();

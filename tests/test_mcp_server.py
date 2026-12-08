@@ -49,10 +49,10 @@ def test_mcp_tools_use_account_token_and_existing_lesson_rules(app, database, us
                 "invoice_id": str(invoice["_id"]), "expected_revision": 0,
                 "patch": {"email_feedback": "Progress report for the parent.", "manual_lesson": {
                     "student": "Student", "topic": "Practice", "start": "2026-12-01T15:00",
-                    "end": "2026-12-01T16:00", "amount": "15.00", "feedback": "Reviewed practice questions.",
+                    "end": "2026-12-01T16:00", "amount": "15.00",
                 }},
             })
-            assert not edited.is_error and "Reviewed practice questions" in result_text(edited)
+            assert not edited.is_error and "Progress report for the parent." in result_text(edited)
             assert database.invoices.find_one({"_id": invoice["_id"]})["total_cents"] == 8000
             parent_issued = app.test_cli_runner().invoke(args=["issue-mcp-token", "--email", users["parent"]["email"]])
             assert parent_issued.exit_code == 0

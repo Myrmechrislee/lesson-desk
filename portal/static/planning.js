@@ -157,4 +157,16 @@
       finally { progress.hidden = true; button.disabled = false; }
     });
   });
+  document.querySelectorAll('[data-manual-template]').forEach(select => {
+    const form = select.closest('form');
+    const names = ['student', 'topic', 'start', 'end', 'amount'];
+    select.addEventListener('change', () => {
+      const option = select.selectedOptions[0];
+      names.forEach(name => {
+        const input = form.querySelector(`[name="manual_${name}"]`);
+        input.value = select.value === 'custom' ? '' : option.dataset[name] || '';
+        input.dispatchEvent(new Event('input', { bubbles:true }));
+      });
+    });
+  });
 })();

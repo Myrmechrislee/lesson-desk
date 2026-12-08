@@ -23,7 +23,7 @@
           <table role="presentation" style="width:100%;border-collapse:collapse;">
             {% for line in lesson_lines %}
             <tr>
-              <td style="padding:10px 8px 10px 0;border-bottom:1px solid #dce3d9;vertical-align:top;"><strong>{{ line.student }}</strong>{% if line.topic %}<br><span style="color:#586a60;">{{ line.topic }}</span>{% endif %}<br>{{ format_lesson_time(line.start_at, 'full') }}–{{ format_lesson_time(line.end_at, 'time') }}{% if line.feedback %}<br><span style="white-space:pre-wrap;color:#586a60;">{{ line.feedback }}</span>{% endif %}</td>
+              <td style="padding:10px 8px 10px 0;border-bottom:1px solid #dce3d9;vertical-align:top;"><strong>{{ line.student }}</strong>{% if line.topic %}<br><span style="color:#586a60;">{{ line.topic }}</span>{% endif %}<br>{{ format_lesson_time(line.start_at, 'full') }}–{{ format_lesson_time(line.end_at, 'time') }}</td>
               <td align="right" style="padding:10px 0 10px 8px;border-bottom:1px solid #dce3d9;vertical-align:top;white-space:nowrap;">{{ line.amount_cents|money }}</td>
             </tr>
             {% endfor %}

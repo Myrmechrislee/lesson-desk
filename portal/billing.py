@@ -7,6 +7,7 @@ import re
 import secrets
 import smtplib
 import ssl
+from zoneinfo import ZoneInfo
 
 from bson import Binary, ObjectId
 from flask import Blueprint, abort, current_app, flash, g, redirect, render_template, request, send_file, url_for
@@ -311,20 +312,27 @@ def invoice_amount(value, *, adjustment=False):
     return int(Decimal(value.strip()) * 100)
 
 
-def invoice_feedback_context(invoice):
+def invoice_feedback_context(invoice, *, with_board_notes=False):
     """The saved invoice times and current lesson evidence shown to the editor and AI."""
     lesson_ids = [line["lesson_id"] for line in invoice.get("lines", []) if line.get("lesson_id")]
     lessons = {row["_id"]: row for row in db().lessons.find({"_id": {"$in": lesson_ids}}, {
-        "title": 1, "status": 1, "lesson_plan": 1, "parent_feedback": 1,
+        "student_id": 1, "title": 1, "status": 1, "lesson_plan": 1, "parent_feedback": 1,
         "student_feedback": 1, "feedback": 1, "cancellation_reason": 1,
     })} if lesson_ids else {}
+    board_notes = {}
+    if with_board_notes and lesson_ids:
+        for board in db().whiteboards.find({"_id": {"$in": lesson_ids}}, {"elements": 1}):
+            notes = [row.get("text", "")[:1000] for row in board.get("elements", {}).values()
+                     if row.get("type") in {"text", "note"} and row.get("text")]
+            board_notes[board["_id"]] = notes[:20]
     result = []
     for index, line in enumerate(invoice.get("lines", [])):
         if "start_at" not in line or "end_at" not in line:
             continue
         lesson = lessons.get(line.get("lesson_id"), {})
         result.append({
-            "line_index": index, "student": line.get("student", ""), "topic": line.get("topic", ""),
+            "line_index": index, "lesson_id": line.get("lesson_id"), "student_id": lesson.get("student_id"),
+            "student": line.get("student", ""), "topic": line.get("topic", ""),
             "start_at": line["start_at"], "end_at": line["end_at"],
             "title": lesson.get("title", ""), "status": lesson.get("status", "manual"),
             "lesson_plan": lesson.get("lesson_plan", ""),
@@ -332,8 +340,94 @@ def invoice_feedback_context(invoice):
             "student_feedback": lesson.get("student_feedback", lesson.get("feedback", "")),
             "invoice_feedback": line.get("feedback", ""),
             "cancellation_reason": lesson.get("cancellation_reason", ""),
+            "board_notes": board_notes.get(line.get("lesson_id"), []),
         })
     return result
+
+
+def invoice_homework_context(invoice, lessons):
+    """Homework close to the invoiced lessons, scoped to their tutor and family."""
+    if not lessons:
+        return {"assignments": [], "truncated": False}
+    children = list(db().users.find({"parent_id": invoice["parent_id"], "role": "student", "active": True},
+                                    {"name": 1}))
+    names = {child["_id"]: child["name"] for child in children}
+    for row in lessons:
+        if row.get("student_id"):
+            names.setdefault(row["student_id"], row["student"])
+    name_ids = {}
+    for child in children:
+        name_ids.setdefault(child["name"], []).append(child["_id"])
+    student_ids = {row["student_id"] for row in lessons if row.get("student_id")}
+    for row in lessons:
+        if not row.get("student_id") and len(name_ids.get(row["student"], [])) == 1:
+            student_ids.add(name_ids[row["student"]][0])
+    if not student_ids:
+        return {"assignments": [], "truncated": False}
+    first = min(row["start_at"] for row in lessons)
+    last = max(row["end_at"] for row in lessons)
+    earliest = first - timedelta(days=14)
+    latest = last + timedelta(days=7)
+    timezone = ZoneInfo(invoice.get("timezone") or current_app.config["APP_TIMEZONE"])
+    due_first = earliest.astimezone(timezone).date().isoformat()
+    due_last = latest.astimezone(timezone).date().isoformat()
+    rows = list(db().homework.find({
+        "tutor_id": invoice["tutor_id"], "student_id": {"$in": list(student_ids)},
+        "$or": [{"created_at": {"$gte": earliest, "$lte": latest}},
+                {"submitted_at": {"$gte": earliest, "$lte": latest}},
+                {"marked_at": {"$gte": earliest, "$lte": latest}},
+                {"due_on": {"$gte": due_first, "$lte": due_last}}],
+    }, {"student_id": 1, "title": 1, "instructions": 1, "due_on": 1, "created_at": 1,
+        "submission_notes": 1, "submitted_at": 1, "grade": 1, "marking_feedback": 1,
+        "marked_at": 1, "marked_submission_at": 1}).sort([("created_at", -1), ("_id", -1)]).limit(101))
+    assignments = [{
+        "id": row["_id"], "student": names.get(row["student_id"], "Student"),
+        "title": row.get("title", ""), "instructions": row.get("instructions", ""),
+        "due_on": row.get("due_on"), "submission_notes": row.get("submission_notes", ""),
+        "submitted_at": row["submitted_at"].isoformat() if row.get("submitted_at") else None,
+        "grade": row.get("grade", ""), "marking_feedback": row.get("marking_feedback", ""),
+        "marked_at": row["marked_at"].isoformat() if row.get("marked_at") else None,
+        "marking_is_current": (row.get("marked_submission_at") == row.get("submitted_at")
+                               if row.get("marked_submission_at") and row.get("submitted_at") else None),
+    } for row in reversed(rows[:100])]
+    return {"assignments": assignments, "truncated": len(rows) > 100}
+
+
+def manual_lesson_templates(invoice):
+    """Offer the next scheduled occurrence of each assigned lesson slot."""
+    children = list(db().users.find({
+        "parent_id": invoice["parent_id"], "role": "student", "active": True,
+    }, {"name": 1}))
+    names = {child["_id"]: child["name"] for child in children}
+    scheduled = db().lessons.find({
+        "tutor_id": invoice["tutor_id"], "student_id": {"$in": list(names)},
+        "status": "scheduled", "start_at": {"$gte": now()},
+    }, {"student_id": 1, "topic_id": 1, "topic": 1, "title": 1, "start_at": 1, "end_at": 1,
+        "rate_cents": 1, "series_id": 1}).sort("start_at", 1).limit(250)
+    enrollments = list(db().enrollments.find({
+        "tutor_id": invoice["tutor_id"], "student_id": {"$in": list(names)},
+    }, {"student_id": 1, "topic": 1}))
+    topic_names = {row["_id"]: row.get("topic", "General lessons") for row in enrollments}
+    single_topic = {}
+    for row in enrollments:
+        single_topic.setdefault(row["student_id"], []).append(row.get("topic", "General lessons"))
+    templates, seen = [], set()
+    for row in scheduled:
+        local = row["start_at"].astimezone(zone())
+        key = (row["student_id"], str(row.get("topic_id") or row.get("topic")),
+               local.weekday(), local.hour, local.minute, row["end_at"] - row["start_at"])
+        if key in seen:
+            continue
+        seen.add(key)
+        topic = row.get("topic") or topic_names.get(row.get("topic_id")) or (
+            single_topic[row["student_id"]][0] if len(single_topic.get(row["student_id"], [])) == 1 else ""
+        ) or row.get("title", "")
+        templates.append({"student": names[row["student_id"]], "topic": topic,
+                          "start_at": row["start_at"], "end_at": row["end_at"],
+                          "amount_cents": row["rate_cents"],
+                          "source": "Weekly booking" if row.get("series_id") else "Scheduled lesson"})
+    templates.sort(key=lambda item: (item["source"] != "Weekly booking", item["start_at"]))
+    return templates[:50]
 
 
 def queue_invoice_delivery(invoice, timestamp):
@@ -353,8 +447,11 @@ def queue_invoice_delivery(invoice, timestamp):
 @requires("admin", "tutor")
 def edit(invoice_id):
     invoice = editable_invoice(invoice_id)
+    feedback_context = invoice_feedback_context(invoice, with_board_notes=True)
     return render_template("invoice_edit.html", invoice=invoice, statuses=INVOICE_STATUSES,
-                           feedback_context=invoice_feedback_context(invoice),
+                           feedback_context=feedback_context,
+                           homework_context=invoice_homework_context(invoice, feedback_context),
+                           manual_templates=manual_lesson_templates(invoice),
                            ai_available=bool(current_app.config.get("OPENROUTER_API_KEY")))
 
 
@@ -407,10 +504,6 @@ def save_edit(invoice_id):
             line["end_at"] = local_datetime(request.form.get(prefix + "end", ""))
             if line["end_at"] <= line["start_at"]:
                 raise Problem("Each invoice line must end after its start time.")
-            if original.get("lesson_id") and prefix + "feedback" in request.form:
-                line["feedback"] = text_field(request.form, prefix + "feedback", "feedback for this lesson", limit=4000)
-            if original.get("manual_lesson"):
-                line["feedback"] = text_field(request.form, prefix + "feedback", "feedback for this manual lesson", limit=4000, required=True)
         else:
             line["description"] = text_field(request.form, prefix + "description", "an adjustment description", limit=300, required=True)
         lines.append(line)
@@ -423,8 +516,8 @@ def save_edit(invoice_id):
             raise Problem("An invoice can contain up to 500 lines.")
         lines.append({"description": adjustment, "amount_cents": invoice_amount(adjustment_amount, adjustment=True)})
     manual = {key: request.form.get("manual_" + key, "").strip() for key in
-              ("student", "topic", "start", "end", "amount", "feedback")}
-    if any(manual.values()):
+              ("student", "topic", "start", "end", "amount")}
+    if request.form.get("manual_add") == "yes":
         if len(lines) >= 500:
             raise Problem("An invoice can contain up to 500 lines.")
         start = local_datetime(manual["start"])
@@ -435,8 +528,7 @@ def save_edit(invoice_id):
                       "student": text_field(manual, "student", "the student name", limit=100, required=True),
                       "topic": text_field(manual, "topic", "the topic", limit=100),
                       "start_at": start, "end_at": end,
-                      "amount_cents": invoice_amount(manual["amount"]),
-                      "feedback": text_field(manual, "feedback", "feedback for this manual lesson", limit=4000, required=True)})
+                      "amount_cents": invoice_amount(manual["amount"])})
     total = sum(line["amount_cents"] for line in lines)
     if total < 0:
         raise Problem("The invoice total cannot be negative.")
@@ -581,7 +673,6 @@ def invoice_message(invoice):
         f"- {line.get('student', 'Lesson')}" + (f" · {line['topic']}" if line.get("topic") else "")
         + f": {time_label(line['start_at'], 'full')} to "
         f"{time_label(line['end_at'], 'time')} ({money(line['amount_cents'])})\n"
-        + (f"  Feedback: {line['feedback']}\n" if line.get("feedback") else "")
         for line in lesson_lines
     )
     feedback = invoice.get("email_feedback", "")

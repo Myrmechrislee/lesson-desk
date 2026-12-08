@@ -336,10 +336,6 @@ def create_server(app=None, token=None):
                 fields.update({prefix + "student": line["student"], prefix + "topic": line.get("topic", ""),
                                prefix + "start": stamp(line["start_at"], "input"),
                                prefix + "end": stamp(line["end_at"], "input")})
-                if line.get("manual_lesson"):
-                    fields[prefix + "feedback"] = line.get("feedback", "")
-                elif line.get("lesson_id") and "feedback" in line:
-                    fields[prefix + "feedback"] = line["feedback"]
             else:
                 fields[prefix + "description"] = line["description"]
         for change in patch.get("line_updates", []):
@@ -347,7 +343,7 @@ def create_server(app=None, token=None):
             if type(index) is not int or not 0 <= index < len(invoice["lines"]):
                 raise Problem("Choose an existing invoice line index.")
             for key, value in change.items():
-                if key not in {"index", "amount", "student", "topic", "start", "end", "description", "feedback"}:
+                if key not in {"index", "amount", "student", "topic", "start", "end", "description"}:
                     raise Problem("The invoice line update contains an unsupported field.")
                 if key != "index":
                     fields[f"line_{index}_{key}"] = str(value)
@@ -357,9 +353,10 @@ def create_server(app=None, token=None):
             fields[f"line_{index}_remove"] = "yes"
         manual = patch.get("manual_lesson") or {}
         if manual:
-            if set(manual) - {"student", "topic", "start", "end", "amount", "feedback"}:
+            if set(manual) - {"student", "topic", "start", "end", "amount"}:
                 raise Problem("The manual lesson contains an unsupported field.")
             fields.update({"manual_" + key: str(value) for key, value in manual.items()})
+            fields["manual_add"] = "yes"
         adjustment = patch.get("adjustment") or {}
         if adjustment:
             if set(adjustment) - {"description", "amount"}:
@@ -378,7 +375,7 @@ def create_server(app=None, token=None):
     @mcp.tool()
     @guard("admin", "tutor")
     def draft_invoice_feedback(invoice_id: str) -> str:
-        """Generate a reviewable AI draft from lesson plans, times, and saved feedback."""
+        """Generate reviewable general feedback from invoiced lessons, whiteboards and homework."""
         result = invoke(ai.generate_invoice_feedback, f"/invoices/{invoice_id}/generate-feedback",
                         arguments=(invoice_id,), json_body={})
         return result["email_feedback"]

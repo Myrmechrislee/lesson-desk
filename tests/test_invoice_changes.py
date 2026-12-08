@@ -1,6 +1,7 @@
 from datetime import UTC, datetime, timedelta
 
 import pytest
+from bson import ObjectId
 
 from portal.billing import deliver_next
 from portal.core import now
@@ -29,8 +30,6 @@ def edit_data(invoice, **changes):
                 prefix + "start": (line["start_at"] + timedelta(hours=8)).strftime("%Y-%m-%dT%H:%M"),
                 prefix + "end": (line["end_at"] + timedelta(hours=8)).strftime("%Y-%m-%dT%H:%M"),
             })
-            if "feedback" in line:
-                data[prefix + "feedback"] = line["feedback"]
         else:
             data[prefix + "description"] = line["description"]
     return {**data, **changes}
@@ -173,17 +172,21 @@ def test_manual_lesson_and_email_feedback_are_saved_and_emailed(app, database, u
     tutor = sign_in(app, users["tutor"])
     path = f"/invoices/{invoice['_id']}/edit"
     assert post(tutor, path, **edit_data(invoice,
+        manual_add="yes",
         manual_student="Student", manual_topic="Algebra", manual_start="2026-12-01T15:00",
         manual_end="2026-12-01T16:00", manual_amount="35.00",
-        manual_feedback="We solved linear equations and identified the next practice step.",
-        email_feedback="Both lessons focused on building algebra confidence.")).status_code == 303
+        email_feedback="Both lessons focused on building algebra confidence.",
+        line_0_feedback="This must remain view only.")).status_code == 303
     saved = database.invoices.find_one({"_id": invoice["_id"]})
     assert saved["total_cents"] == 10000
     assert saved["lines"][1]["manual_lesson"] is True
-    assert saved["lines"][1]["feedback"].startswith("We solved")
+    assert "feedback" not in saved["lines"][1]
+    assert saved["lines"][0]["feedback"] == invoice["lines"][0]["feedback"]
     assert saved["pdf"].startswith(b"%PDF")
     editor = tutor.get(path).get_data(as_text=True)
-    assert "We solved linear equations" in editor and "Good progress" in editor
+    assert "Good progress" in editor
+    assert 'name="line_0_feedback"' not in editor and 'name="manual_feedback"' not in editor
+    assert '<details class="panel"' in editor
     app.config.update(MAIL_FROM="billing@example.test")
     with app.app_context():
         message = invoice_message(saved)
@@ -191,17 +194,48 @@ def test_manual_lesson_and_email_feedback_are_saved_and_emailed(app, database, u
     html = message.get_body(preferencelist=("html",)).get_content()
     for body in (plain, html):
         assert "Lesson times" in body and "Algebra" in body
-        assert "We solved linear equations" in body
         assert "Both lessons focused" in body
+        assert "Good progress" not in body
+        assert "This must remain view only" not in body
         assert "Download invoice PDF" in body
-    assert post(tutor, path, **edit_data(saved, line_1_amount="40.00",
-                                        line_1_feedback="Extended the algebra practice.")).status_code == 303
+    assert post(tutor, path, **edit_data(saved, line_1_amount="40.00")).status_code == 303
     revised = database.invoices.find_one({"_id": invoice["_id"]})
     assert revised["total_cents"] == 10500
-    assert revised["lines"][1]["feedback"] == "Extended the algebra practice."
+    assert "feedback" not in revised["lines"][1]
     assert post(tutor, path, **edit_data(revised, line_1_remove="yes")).status_code == 303
     removed = database.invoices.find_one({"_id": invoice["_id"]})
     assert len(removed["lines"]) == 1 and removed["total_cents"] == 6500
+
+
+def test_manual_lesson_autofills_from_next_weekly_booking_without_adding_on_save(app, database, users):
+    from test_portal import lesson_record
+
+    invoice = create_invoice(app, database, users)
+    weekly = lesson_record(database, users, "student", now() + timedelta(days=7),
+                           topic="Algebra", rate_cents=8800, series_id=ObjectId())
+    tutor = sign_in(app, users["tutor"])
+    path = f"/invoices/{invoice['_id']}/edit"
+    editor = tutor.get(path).get_data(as_text=True)
+    start = (weekly["start_at"] + timedelta(hours=8)).strftime("%Y-%m-%dT%H:%M")
+    end = (weekly["end_at"] + timedelta(hours=8)).strftime("%Y-%m-%dT%H:%M")
+    assert 'name="manual_student" maxlength="100" value="Student"' in editor
+    assert 'name="manual_topic" maxlength="100" value="Algebra"' in editor
+    assert f'name="manual_start" type="datetime-local" value="{start}"' in editor
+    assert f'name="manual_end" type="datetime-local" value="{end}"' in editor
+    assert 'name="manual_amount" type="number" step="0.01" min="0" max="99999.99" value="88.00"' in editor
+    assert 'data-manual-template' in editor and 'name="manual_add" value="yes"' in editor
+    prefilled = {"manual_student": "Student", "manual_topic": "Algebra", "manual_start": start,
+                 "manual_end": end, "manual_amount": "88.00"}
+    assert post(tutor, path, **edit_data(invoice, **prefilled)).status_code == 303
+    unchanged = database.invoices.find_one({"_id": invoice["_id"]})
+    assert len(unchanged["lines"]) == 1
+    assert post(tutor, path, **edit_data(unchanged, manual_add="yes", **prefilled)).status_code == 303
+    saved = database.invoices.find_one({"_id": invoice["_id"]})
+    assert saved["lines"][1]["student"] == "Student"
+    assert saved["lines"][1]["topic"] == "Algebra"
+    assert saved["lines"][1]["start_at"] == weekly["start_at"].replace(second=0, microsecond=0)
+    assert saved["lines"][1]["end_at"] == weekly["end_at"].replace(second=0, microsecond=0)
+    assert saved["lines"][1]["amount_cents"] == 8800
 
 
 def test_invoice_ai_draft_receives_every_lesson_plan_time_and_feedback(app, database, users, monkeypatch):
@@ -211,6 +245,17 @@ def test_invoice_ai_draft_receives_every_lesson_plan_time_and_feedback(app, data
     tutor = sign_in(app, users["tutor"])
     first = lesson_record(database, users, "student", now() - timedelta(days=4), lesson_plan="Compare fractions")
     second = lesson_record(database, users, "student", now() - timedelta(days=3), lesson_plan="Review homework")
+    database.whiteboards.insert_one({"_id": first["_id"], "elements": {
+        "note-1": {"type": "text", "x": 0, "y": 0, "w": 200, "h": 40, "text": "1/2 = 2/4"},
+    }})
+    database.homework.insert_one({
+        "tutor_id": users["tutor"]["_id"], "student_id": users["student"]["_id"],
+        "title": "Fraction practice", "instructions": "Show equivalent fractions",
+        "due_on": first["start_at"].date().isoformat(), "created_at": first["start_at"],
+        "submission_notes": "Explained two examples", "submitted_at": first["start_at"],
+        "grade": "Good", "marking_feedback": "Check the third example", "marked_at": first["start_at"],
+        "marked_submission_at": first["start_at"],
+    })
     assert post(tutor, f"/lessons/{first['_id']}/outcome", status="completed",
                 parent_feedback="Understood equivalent fractions", student_feedback="Clear working").status_code == 303
     assert post(tutor, f"/lessons/{second['_id']}/outcome", status="did_not_attend").status_code == 303
@@ -218,7 +263,10 @@ def test_invoice_ai_draft_receives_every_lesson_plan_time_and_feedback(app, data
     invoice = database.invoices.find_one({})
     captured = {}
 
-    def draft(kind, system, context):
+    def draft(kind, system, context, images):
+        captured["kind"] = kind
+        captured["system"] = system
+        captured["images"] = images
         captured.update(context)
         return {"email_feedback": "Draft for review"}
 
@@ -230,7 +278,20 @@ def test_invoice_ai_draft_receives_every_lesson_plan_time_and_feedback(app, data
     assert captured["lessons"][0]["parent_feedback"] == "Understood equivalent fractions"
     assert captured["lessons"][0]["student_feedback"] == "Clear working"
     assert captured["lessons"][0]["start"]
+    assert "1/2 = 2/4" in captured["lessons"][0]["whiteboard"]["objects"]
+    assert captured["lessons"][0]["whiteboard"]["snapshot_index"] == 1
+    assert len(captured["images"]) == 1 and captured["images"][0].startswith("data:image/jpeg;base64,")
+    assert captured["homework"][0]["title"] == "Fraction practice"
+    assert captured["homework"][0]["submission_notes"] == "Explained two examples"
+    assert captured["homework"][0]["marking_feedback"] == "Check the third example"
+    assert captured["homework"][0]["marking_is_current"] is True
+    assert captured["kind"] == "invoice_feedback"
+    assert 'student "Student"' in captured["system"]
+    for phrase in ("all the lessons", "all topics", "whiteboard", "homework", "strengths", "weaknesses", "future"):
+        assert phrase in captured["system"]
     assert captured["lessons"][1]["status"] == "did_not_attend"
+    editor = tutor.get(f"/invoices/{invoice['_id']}/edit").get_data(as_text=True)
+    assert "1/2 = 2/4" in editor and "Fraction practice" in editor and "Check the third example" in editor
     assert database.invoices.find_one({"_id": invoice["_id"]})["email_feedback"] == invoice["email_feedback"]
 
 

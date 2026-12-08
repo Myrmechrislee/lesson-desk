@@ -34,8 +34,8 @@
     <p class="meta">Amounts are in AUD. Changing a due date updates whether an unpaid invoice is overdue. A zero total is marked paid.</p>
   </section>
   <section class="panel form-panel form-stack">
-    <h2>Email feedback</h2>
-    <p class="meta">This message appears in the invoice email. Review it alongside the saved lesson notes below before sending. The PDF and email show lesson times in {{ invoice.timezone or zone_name }}.</p>
+    <h2>General feedback for the email</h2>
+    <p class="meta">Only this feedback appears in the invoice email. Expand the lesson records below to review their saved feedback. The PDF and email show lesson times in {{ invoice.timezone or zone_name }}.</p>
     <label>General feedback for this invoice<textarea name="email_feedback" maxlength="12000" rows="10">{{ invoice.email_feedback or '' }}</textarea></label>
     {% if ai_available %}<button type="button" class="button secondary" data-invoice-ai-generate="{{ url_for('ai.generate_invoice_feedback', invoice_id=invoice._id) }}">Draft from lesson records with AI</button>{% endif %}
     <p class="meta" data-invoice-ai-progress role="status" hidden>Drafting feedback…</p>
@@ -50,9 +50,30 @@
       {% if item.student_feedback %}<p><strong>Student feedback</strong></p><p class="preformatted">{{ item.student_feedback }}</p>{% endif %}
       {% if item.invoice_feedback %}<p><strong>Invoice line feedback</strong></p><p class="preformatted">{{ item.invoice_feedback }}</p>{% endif %}
       {% if item.cancellation_reason %}<p><strong>Cancellation reason</strong></p><p class="preformatted">{{ item.cancellation_reason }}</p>{% endif %}
+      {% if item.board_notes %}<p><strong>Whiteboard notes</strong></p>{% for note in item.board_notes %}<p class="preformatted">{{ note }}</p>{% endfor %}{% endif %}
+      {% if item.lesson_id and g.user.role == 'tutor' %}<p><a href="{{ url_for('whiteboard.board', lesson_id=item.lesson_id) }}" target="_blank" rel="noopener">Open lesson whiteboard ↗</a></p>{% endif %}
       {% if not item.lesson_plan and not item.parent_feedback and not item.student_feedback and not item.cancellation_reason %}<p class="meta">No saved plan or feedback for this lesson.</p>{% endif %}
     </details>
     {% endfor %}
+    {% if homework_context.assignments %}
+    <details class="panel" style="padding:1rem;">
+      <summary><strong>Homework for these students</strong> · {{ homework_context.assignments|length }} assignment{{ '' if homework_context.assignments|length == 1 else 's' }}</summary>
+      <p class="meta">Assignments near the invoiced lesson dates. Check the submission and marking before using them in the email.</p>
+      {% for item in homework_context.assignments %}
+      <div>
+        <p><strong>{{ item.student }} · {{ item.title }}</strong>{% if item.due_on %} · Due {{ item.due_on|day_label }}{% endif %}</p>
+        {% if item.instructions %}<p><strong>Instructions:</strong> {{ item.instructions }}</p>{% endif %}
+        {% if item.submission_notes %}<p><strong>Submitted work or notes:</strong> {{ item.submission_notes }}</p>{% endif %}
+        {% if item.grade %}<p><strong>Grade:</strong> {{ item.grade }}</p>{% endif %}
+        {% if item.marking_feedback %}<p><strong>Tutor marking:</strong> {{ item.marking_feedback }}</p>{% endif %}
+        {% if item.marking_is_current is sameas false %}<p class="meta">Marking refers to an earlier submission.</p>{% endif %}
+        {% if not item.submitted_at %}<p class="meta">No completed submission recorded.</p>{% endif %}
+        {% if g.user.role == 'tutor' %}<p><a href="{{ url_for('homework.detail', homework_id=item.id) }}" target="_blank" rel="noopener">Open homework ↗</a></p>{% endif %}
+      </div>
+      {% endfor %}
+      {% if homework_context.truncated %}<p class="meta">Only the 100 most recent matching assignments are shown.</p>{% endif %}
+    </details>
+    {% endif %}
   </section>
   {% for line in invoice.lines %}
   {% set prefix = 'line_' ~ loop.index0 ~ '_' %}
@@ -68,8 +89,6 @@
         <label>Ends · {{ zone_name }}<input name="{{ prefix }}end" type="datetime-local" value="{{ line.end_at|stamp('input') }}" required></label>
       </div>
       {% if line.manual_lesson %}<label class="check-label"><input type="checkbox" name="{{ prefix }}remove" value="yes"> Remove this manual lesson</label>{% endif %}
-      {% if line.lesson_id %}<label>Feedback in invoice email<textarea name="{{ prefix }}feedback" maxlength="4000" rows="4">{{ line.feedback or '' }}</textarea></label>{% endif %}
-      {% if line.manual_lesson %}<label>Feedback for this lesson<textarea name="{{ prefix }}feedback" maxlength="4000" rows="4" required>{{ line.feedback or '' }}</textarea></label>{% endif %}
     {% else %}
       <label>Description<input name="{{ prefix }}description" maxlength="300" value="{{ line.description }}" required></label>
       <label class="check-label"><input type="checkbox" name="{{ prefix }}remove" value="yes"> Remove this adjustment</label>
@@ -79,17 +98,26 @@
   {% endfor %}
   <section class="panel form-panel form-stack">
     <h2>Add a manual lesson time</h2>
-    <p class="meta">Add a lesson time that is not linked to a booking. It will appear on the PDF and in the email.</p>
+    <p class="meta">{% if manual_templates %}Copy a scheduled lesson's student, topic, next date and time, and rate.{% else %}There are no upcoming scheduled lessons for this family. Enter the lesson details below.{% endif %} You can edit every field. This extra time appears on the PDF and in the email after you select the checkbox below.</p>
+    {% set suggested = manual_templates[0] if manual_templates else none %}
+    {% if manual_templates %}
+    <label>Use assigned lesson
+      <select data-manual-template>
+        {% for item in manual_templates %}<option value="{{ loop.index0 }}" data-student="{{ item.student }}" data-topic="{{ item.topic }}" data-start="{{ item.start_at|stamp('input') }}" data-end="{{ item.end_at|stamp('input') }}" data-amount="{{ '%.2f'|format(item.amount_cents / 100) }}">{{ item.student }} · {{ item.topic or 'Lesson' }} · {{ item.start_at|stamp('full') }} · {{ item.source }}</option>{% endfor %}
+        <option value="custom">Custom values</option>
+      </select>
+    </label>
+    {% endif %}
     <div class="fields two">
-      <label>Student name<input name="manual_student" maxlength="100"></label>
-      <label>Topic<input name="manual_topic" maxlength="100"></label>
+      <label>Student name<input name="manual_student" maxlength="100" value="{{ suggested.student if suggested else '' }}"></label>
+      <label>Topic<input name="manual_topic" maxlength="100" value="{{ suggested.topic if suggested else '' }}"></label>
     </div>
     <div class="fields two">
-      <label>Starts · {{ zone_name }}<input name="manual_start" type="datetime-local"></label>
-      <label>Ends · {{ zone_name }}<input name="manual_end" type="datetime-local"></label>
+      <label>Starts · {{ zone_name }}<input name="manual_start" type="datetime-local" value="{{ suggested.start_at|stamp('input') if suggested else '' }}"></label>
+      <label>Ends · {{ zone_name }}<input name="manual_end" type="datetime-local" value="{{ suggested.end_at|stamp('input') if suggested else '' }}"></label>
     </div>
-    <label>Amount (AUD)<input name="manual_amount" type="number" step="0.01" min="0" max="99999.99"></label>
-    <label>Feedback for this lesson<textarea name="manual_feedback" maxlength="4000" rows="4"></textarea></label>
+    <label>Amount (AUD)<input name="manual_amount" type="number" step="0.01" min="0" max="99999.99" value="{{ '%.2f'|format(suggested.amount_cents / 100) if suggested else '' }}"></label>
+    <label class="check-label"><input type="checkbox" name="manual_add" value="yes"> Include this extra lesson time</label>
   </section>
   <section class="panel form-panel form-stack">
     <h2>Add an adjustment <span class="meta">(optional)</span></h2>

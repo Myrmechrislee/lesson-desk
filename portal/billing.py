@@ -121,6 +121,45 @@ def uninvoiced(tutor_id):
     }
 
 
+def next_number_counter(key, seed, transaction):
+    counters = db().counters
+    counters.update_one({"_id": key}, {"$max": {"value": seed}}, upsert=True, session=transaction)
+    return counters.find_one_and_update({"_id": key}, {"$inc": {"value": 1}},
+                                        return_document=ReturnDocument.AFTER, session=transaction)["value"]
+
+
+def invoice_identifiers(parent, transaction):
+    """Use Invoice System's per-recipient prefix and three-digit sequence."""
+    database = db()
+    prefix = parent.get("invoice_prefix")
+    if prefix:
+        prefix = int(prefix)
+    if not prefix:
+        used = [int(row["invoice_prefix"]) for row in database.users.find(
+            {"invoice_prefix": {"$exists": True}}, {"invoice_prefix": 1}, session=transaction,
+        ) if str(row["invoice_prefix"]).isdecimal()]
+        for row in database.invoices.find({}, {"number": 1, "display_number": 1}, session=transaction):
+            number = str(row.get("display_number") or row.get("number", ""))
+            if re.fullmatch(r"[0-9]{4,}", number):
+                used.append(int(number[:-3]))
+        prefix = next_number_counter("invoice-prefix", max(used, default=0), transaction)
+        database.users.update_one({"_id": parent["_id"]}, {"$set": {"invoice_prefix": prefix}},
+                                  session=transaction)
+    numbers = [str(row["number"]) for row in database.invoices.find(
+        {"parent_id": parent["_id"], "source": "lesson-desk"}, {"number": 1}, session=transaction,
+    )]
+    suffixes = [int(number[-3:]) for number in numbers
+                if number.isdecimal() and len(number) >= 4 and int(number[:-3]) == prefix]
+    suffix = max(suffixes, default=0) + 1
+    if suffix > 999:
+        raise Problem("This parent has reached the 999-invoice limit for their invoice prefix.", 409)
+    references = [int(str(row["reference_number"])) for row in database.invoices.find(
+        {"reference_number": {"$exists": True}}, {"reference_number": 1}, session=transaction,
+    ) if str(row["reference_number"]).isdecimal()]
+    reference = next_number_counter("invoice-reference", max(references, default=0), transaction)
+    return str(prefix * 1000 + suffix), reference
+
+
 def generate(tutor_id, parent_id):
     if tutor_id == parent_id:
         raise Problem("Choose a parent account.")
@@ -129,7 +168,7 @@ def generate(tutor_id, parent_id):
         database = db()
         lock_accounts(transaction, {tutor_id: "tutor", parent_id: "parent"})
         tutor = database.users.find_one({"_id": tutor_id}, {"billing": 1}, session=transaction)
-        parent = database.users.find_one({"_id": parent_id}, {"name": 1, "email": 1}, session=transaction)
+        parent = database.users.find_one({"_id": parent_id}, {"name": 1, "email": 1, "invoice_prefix": 1}, session=transaction)
         supplier = tutor.get("billing")
         if not supplier:
             raise Problem("Save your ABN and contact details in your billing profile first.")
@@ -147,10 +186,7 @@ def generate(tutor_id, parent_id):
         issued_at = now()
         local_day = issued_at.astimezone(zone()).date()
         due_on = local_day + timedelta(days=supplier["due_days"])
-        sequence = database.counters.find_one_and_update(
-            {"_id": f"invoice-{local_day.year}"}, {"$inc": {"value": 1}},
-            upsert=True, return_document=ReturnDocument.AFTER, session=transaction,
-        )["value"]
+        number, reference_number = invoice_identifiers(parent, transaction)
         lines = [{
             "lesson_id": lesson["_id"],
             "student": names[lesson["student_id"]]["name"],
@@ -171,7 +207,7 @@ def generate(tutor_id, parent_id):
             for lesson in lessons
         )[:12000]
         invoice = {
-            "_id": ObjectId(), "number": f"INV-{local_day.year}-{sequence:05d}",
+            "_id": ObjectId(), "number": number, "reference_number": reference_number,
             "source": "lesson-desk",
             "tutor_id": tutor_id, "parent_id": parent_id,
             "supplier": supplier, "recipient": {"name": parent["name"], "email": parent["email"]},
@@ -705,7 +741,8 @@ def invoice_message(invoice):
     message.set_content(
         f"Hello {invoice['recipient']['name']},\n\n"
         f"Your lesson invoice {invoice['number']} is ready.\n\n"
-        f"Total: {money(invoice['total_cents'])} {invoice['currency']}\n"
+        + (f"Reference: {int(invoice['reference_number']):04d}\n" if invoice.get("reference_number") else "")
+        + f"Total: {money(invoice['total_cents'])} {invoice['currency']}\n"
         f"Payment due: {day_label(invoice['due_on'])}\n\n"
         + (f"Lesson times ({invoice_zone}):\n{times}\n" if times else "")
         + (f"Lesson feedback:\n{feedback}\n\n" if feedback else "")

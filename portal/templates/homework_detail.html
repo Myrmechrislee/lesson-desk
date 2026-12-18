@@ -8,6 +8,19 @@
 {% set is_parent = g.user.role == 'parent' %}
 {% set person = names[assignment.student_id].name if is_tutor or is_parent else names[assignment.tutor_id].name %}
 {{ header(assignment.title, person ~ (' · Due ' ~ (assignment.due_on|day_label) if assignment.due_on else '')) }}
+{% if is_tutor %}
+  <section class="panel form-panel narrow">
+    <h2>Linked lesson</h2>
+    {% if lesson_choices %}
+      <form method="post" action="{{ url_for('homework.link_lesson', homework_id=assignment._id) }}" class="inline-form">
+        {{ csrf() }}
+        <label>Lesson<select name="lesson_id" required>{% for option in lesson_choices %}<option value="{{ option._id }}" {% if assignment.lesson_id == option._id %}selected{% endif %}>{{ option.title }} · {{ option.start_at|stamp('date') }}</option>{% endfor %}</select></label>
+        <button class="button secondary">Save lesson link</button>
+      </form>
+      {% if lesson %}<p class="meta"><a class="text-link" href="{{ url_for('lessons.detail', lesson_id=lesson._id) }}">Open {{ lesson.title }} →</a></p>{% endif %}
+    {% else %}<p class="meta">Schedule a lesson for this student to link this homework.</p>{% endif %}
+  </section>
+{% elif lesson %}<p class="meta">Lesson: <a class="text-link" href="{{ url_for('lessons.detail', lesson_id=lesson._id) }}">{{ lesson.title }}</a></p>{% endif %}
 <div class="dashboard-columns">
   <div>
     <section class="panel form-panel">

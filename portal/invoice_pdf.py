@@ -37,12 +37,15 @@ def para(value, style):
 def invoice_pdf(invoice):
     buffer = BytesIO()
     archived = invoice.get("source") == "invoice-system"
-    time_user = {"preferences": {"timezone": invoice["timezone"],
-                                  "time_format": invoice.get("time_format", "12")}} if invoice.get("timezone") else None
+    invoice_timezone = invoice.get("timezone") or ("Australia/Sydney" if archived else None)
+    time_user = {"preferences": {"timezone": invoice_timezone,
+                                  "time_format": invoice.get("time_format", "12")}} if invoice_timezone else None
     invoice_zone = zone(time_user)
     def time_label(value, style):
         return stamp(value, style, user=time_user)
     display_number = invoice.get("display_number") or invoice["number"]
+    reference = invoice.get("reference_number")
+    reference_label = (f"{int(reference):04d}" if not archived else str(reference)) if reference else ""
     doc = SimpleDocTemplate(
         buffer, pagesize=A4, leftMargin=46, rightMargin=46, topMargin=44, bottomMargin=47,
         title=f"Invoice {display_number}", author=invoice["supplier"]["name"],
@@ -62,7 +65,8 @@ def invoice_pdf(invoice):
     abn = " ".join((supplier["abn"][:2], supplier["abn"][2:5], supplier["abn"][5:8], supplier["abn"][8:]))
     meta = Table([
         [para(display_number, label), para("ISSUED", label), para("DUE", label)],
-        [para("AUD", small), para(issued, body), para(due, body)],
+        [para(f"AUD · Ref {reference_label}" if reference_label else "AUD", small),
+         para(issued, body), para(due, body)],
     ], colWidths=[width * .44, width * .28, width * .28])
     meta.setStyle(TableStyle([
         ("BACKGROUND", (0, 0), (-1, -1), WASH),

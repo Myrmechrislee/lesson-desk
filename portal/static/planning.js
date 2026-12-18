@@ -85,6 +85,11 @@
           const editable = document.querySelector(`[data-goal-editor-id="${goal.id}"] [data-goal-completed]`);
           if (editable) editable.checked = goal.completed;
         });
+        document.querySelectorAll('[data-course-progress]').forEach(progress => {
+          progress.textContent = result.progress.message;
+          progress.hidden = !result.progress.message;
+          progress.className = `course-progress ${result.progress.difference > 0 ? 'ahead' : result.progress.difference < 0 ? 'behind' : ''}`;
+        });
         document.querySelectorAll('input[name="revision"]').forEach(field => {
           if (Number(field.value) === result.revision - 1) field.value = String(result.revision);
         });

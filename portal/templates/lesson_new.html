@@ -26,7 +26,7 @@
       </select>
       <small>An administrator can add topics and set their rates in Students & topics.</small>
     </label>
-    <label>Lesson title<input name="title" maxlength="300" placeholder="Current lesson goal" data-booking-title><small>Defaults to the current goal for this topic. You can change it.</small></label>
+    <label>Lesson title<input name="title" maxlength="300" placeholder="Current lesson goal" data-booking-title><input type="hidden" name="auto_title" value="yes" data-booking-auto-title><small>Defaults to the current unfinished goal or course name. Repeated titles receive a number. You can change it.</small></label>
     <div class="fields two">
       <label>Repeat<select name="repeat" data-booking-repeat><option value="forever" selected>Weekly, until stopped</option><option value="count">Weekly, for a set number of weeks</option><option value="once">One lesson only</option></select></label>
       <label data-booking-weeks hidden>Weeks to schedule<input type="number" name="weeks" min="1" max="52" value="4" disabled></label>

@@ -366,8 +366,8 @@ def homework_files(lesson_id):
     assignments = list(db().homework.find({"tutor_id": lesson["tutor_id"], "student_id": lesson["student_id"]},
                                           {"title": 1}).sort([("created_at", -1), ("_id", -1)]).limit(5))
     files = db().homework_photos.find({"homework_id": {"$in": [row["_id"] for row in assignments]}},
-                                     {"homework_id": 1, "filename": 1, "mimetype": 1, "kind": 1}).sort(
-                                         [("created_at", -1), ("_id", -1)])
+                                     {"homework_id": 1, "filename": 1, "mimetype": 1, "kind": 1, "size": 1}).sort(
+                                         [("created_at", 1), ("_id", 1)])
     grouped = {row["_id"]: [] for row in assignments}
     for file in files:
         mimetype = file.get("mimetype", "image/jpeg")

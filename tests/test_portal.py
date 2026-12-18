@@ -507,8 +507,9 @@ def test_late_change_acknowledgment_and_discretion(app, database, users):
 def test_homework_photo_upload_pushes_to_tutor(app, database, users):
     tutor = sign_in(app, users["tutor"])
     student = sign_in(app, users["student"])
+    lesson = lesson_record(database, users, "student", now() - timedelta(days=2))
     assert post(tutor, "/homework/new", title="Fractions", instructions="Show your work",
-                student_id=str(users["student"]["_id"])).status_code == 303
+                student_id=str(users["student"]["_id"]), lesson_id=str(lesson["_id"])).status_code == 303
     homework_id = database.homework.find_one({})["_id"]
     path = f"/homework/{homework_id}"
     assert student.get(path).status_code == 200

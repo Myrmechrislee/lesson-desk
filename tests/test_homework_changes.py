@@ -4,6 +4,7 @@ from os import urandom
 from zipfile import ZipFile
 
 from PIL import Image
+from bson import ObjectId
 from werkzeug.datastructures import FileStorage
 
 from portal.uploads import MAX_HOMEWORK_BYTES, prepare_homework_attachment
@@ -15,8 +16,19 @@ def pdf(name="work.pdf"):
 
 
 def assign(tutor, student_id, **overrides):
+    database = tutor.application.extensions["db"]
+    student_id = ObjectId(str(student_id))
+    enrollment = database.enrollments.find_one({"student_id": student_id})
+    lesson = database.lessons.find_one({"student_id": student_id, "tutor_id": enrollment["tutor_id"],
+                                        "status": {"$nin": ["cancelled", "cancelled_late"]}})
+    if not lesson:
+        start = datetime.now(timezone.utc) - timedelta(days=2)
+        lesson = {"_id": ObjectId(), "student_id": student_id, "tutor_id": enrollment["tutor_id"],
+                  "title": "Homework lesson", "status": "scheduled", "start_at": start,
+                  "end_at": start + timedelta(hours=1), "rate_cents": 6500, "invoice_id": None}
+        database.lessons.insert_one(lesson)
     return post(tutor, "/homework/new", student_id=str(student_id), title="Homework review",
-                instructions="Complete the attached questions", **overrides)
+                instructions="Complete the attached questions", **{"lesson_id": str(lesson["_id"]), **overrides})
 
 
 def test_homework_defaults_before_next_scheduled_lesson_in_account_timezone(app, database, users, monkeypatch):

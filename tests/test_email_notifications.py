@@ -42,8 +42,9 @@ def test_admin_has_no_optional_email_choices(app, users):
 
 def assign(app, users):
     tutor = sign_in(app, users["tutor"])
+    lesson = lesson_record(app.extensions["db"], users, "student", now() - timedelta(days=2))
     assert post(tutor, "/homework/new", student_id=str(users["student"]["_id"]),
-                title="Fractions", instructions="Show your work").status_code == 303
+                lesson_id=str(lesson["_id"]), title="Fractions", instructions="Show your work").status_code == 303
     return app.extensions["db"].homework.find_one({})["_id"]
 
 

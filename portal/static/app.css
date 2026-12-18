@@ -351,6 +351,9 @@ input[type="checkbox"] { accent-color: var(--green); width: 1rem; height: 1rem; 
 .date-check { margin: .8rem 0 1rem; }
 .form-actions { margin-top: .2rem; }
 .invoice-generator .meta { margin: .75rem 0 0; }
+.lesson-homework-item { border-top:1px solid var(--line); padding:1rem 0; }
+.lesson-homework-item h3 { margin:0 0 .5rem; }
+.lesson-homework-item p { margin:.5rem 0; }
 .table-wrap { overflow-x: auto; }
 .email-filters, .email-pages { display: flex; flex-wrap: wrap; align-items: center; gap: .65rem; padding: .8rem 1.25rem; }
 .email-filters a { color: var(--green); text-decoration: none; padding: .35rem .6rem; border-radius: 7px; font-size: .85rem; font-weight: 650; }

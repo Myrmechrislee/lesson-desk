@@ -14,6 +14,42 @@ from test_portal import app, database, users, lesson_record, now, sign_in
 
 
 @pytest.mark.skipif(os.getenv('RUN_BROWSER_TESTS') != '1', reason='Set RUN_BROWSER_TESTS=1 to run real-browser media checks.')
+def test_microphone_permission_is_required_even_when_muted(app, database, users):
+    playwright = pytest.importorskip('playwright.sync_api')
+    app.config.update(CALL_ICE_SERVERS='[]', CALL_TURN_URLS='', CALL_TURN_SECRET='')
+    lesson = lesson_record(database, users, 'student', now()-timedelta(minutes=1))
+    server = make_server('127.0.0.1', 0, app, threaded=True)
+    thread = Thread(target=server.serve_forever, daemon=True)
+    thread.start()
+    origin = f'http://localhost:{server.server_port}'
+    try:
+        with playwright.sync_playwright() as runtime:
+            launch = {'headless': True, 'args': ['--use-fake-device-for-media-stream']}
+            if os.getenv('BROWSER_EXECUTABLE'):
+                launch['executable_path'] = os.environ['BROWSER_EXECUTABLE']
+            browser = runtime.chromium.launch(**launch)
+            try:
+                context = browser.new_context(viewport={'width': 1440, 'height': 1000})
+                context.grant_permissions([], origin=origin)
+                cookie = sign_in(app, users['tutor']).get_cookie(app.config['SESSION_COOKIE_NAME'])
+                context.add_cookies([{'name': cookie.key, 'value': cookie.value, 'domain': 'localhost', 'path': '/'}])
+                page = context.new_page()
+                page.goto(f'{origin}/lessons/{lesson["_id"]}/call?mobile=1')
+                page.locator('[data-call-open]').first.click()
+                page.locator('[data-call-dialog] [data-call-toggle="audio"]').click()
+                page.locator('[data-call-dialog] [data-call-toggle="video"]').click()
+                page.locator('[data-call-join]').click()
+                page.locator('[data-call-status]').filter(has_text='Cannot join call, website does not have permission from browser to access microphone').wait_for()
+                assert database.call_participants.count_documents({'lesson_id': lesson['_id']}) == 0
+            finally:
+                browser.close()
+    finally:
+        server.shutdown()
+        server.server_close()
+        thread.join(timeout=5)
+
+
+@pytest.mark.skipif(os.getenv('RUN_BROWSER_TESTS') != '1', reason='Set RUN_BROWSER_TESTS=1 to run real-browser media checks.')
 def test_two_way_call_uses_one_audio_and_video_channel_and_recovers_blocked_audio(app, database, users):
     playwright = pytest.importorskip('playwright.sync_api')
     app.config.update(CALL_ICE_SERVERS='[]', CALL_TURN_URLS='', CALL_TURN_SECRET='')

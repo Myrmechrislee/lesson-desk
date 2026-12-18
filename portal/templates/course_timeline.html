@@ -1,5 +1,6 @@
 {% from 'ui.html' import csrf %}
 {% if timeline %}
+  <p class="course-progress {{ 'ahead' if course_progress.difference > 0 else 'behind' if course_progress.difference < 0 else '' }}" data-course-progress role="status" {% if not course_progress.message %}hidden{% endif %}>{{ course_progress.message }}</p>
   <ol class="course-timeline" data-course-timeline aria-label="Course timeline">
   {% for goal in timeline %}
     <li class="timeline-goal timeline-{{ goal.state }}" data-goal-id="{{ goal.id }}" {% if goal.state == 'current' %}data-current-goal aria-current="step"{% endif %}>

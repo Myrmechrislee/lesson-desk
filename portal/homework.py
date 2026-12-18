@@ -74,7 +74,10 @@ def index():
     rows = list(db().homework.find(assignment_scope()).sort("created_at", -1))
     names = people(user_id for row in rows for user_id in (row["tutor_id"], row["student_id"]))
     counts = photo_counts([row["_id"] for row in rows])
-    return render_template("homework.html", assignments=rows, names=names, counts=counts)
+    lessons = {row["_id"]: row for row in db().lessons.find(
+        {"_id": {"$in": [row["lesson_id"] for row in rows if row.get("lesson_id")]}}, {"title": 1},
+    )}
+    return render_template("homework.html", assignments=rows, names=names, counts=counts, lessons=lessons)
 
 
 @bp.get("/homework/new")
@@ -82,7 +85,23 @@ def index():
 def new():
     enrollments, names = tutor_students()
     due_dates = {str(row["student_id"]): next_homework_due(row["student_id"]) for row in enrollments}
+    lessons = list(db().lessons.find({"tutor_id": g.user["_id"],
+                                      "student_id": {"$in": [row["student_id"] for row in enrollments]},
+                                      "status": {"$nin": ["cancelled", "cancelled_late"]}},
+                                     {"student_id": 1, "title": 1, "start_at": 1}).sort("start_at", -1))
+    default_lessons = {}
+    for student_id in {row["student_id"] for row in enrollments}:
+        choices = [row for row in lessons if row["student_id"] == student_id]
+        upcoming = [row for row in choices if row["start_at"] > now()]
+        selected = min(upcoming, key=lambda row: row["start_at"]) if upcoming else (choices[0] if choices else None)
+        if selected:
+            default_lessons[str(student_id)] = str(selected["_id"])
+    selected_lesson = request.args.get("lesson_id", "")
+    selected_student = next((str(row["student_id"]) for row in lessons
+                             if str(row["_id"]) == selected_lesson), "")
     return render_template("homework_new.html", enrollments=enrollments, names=names,
+                           lessons=lessons, default_lessons=default_lessons, selected_lesson=selected_lesson,
+                           selected_student=selected_student,
                            due_dates=due_dates, file_accept=FILE_ACCEPT)
 
 
@@ -178,11 +197,21 @@ def create():
     if request.form.get("due_options") == "yes":
         include_due = request.form.get("include_due") == "yes"
     due_on = date_field(due).isoformat() if due and include_due else None
+    if not request.form.get("lesson_id"):
+        raise Problem("Choose a lesson for this homework.")
+    requested_lesson_id = object_id(request.form["lesson_id"])
     def assign(transaction):
         lock_accounts(transaction, {tutor_id: "tutor", student_id: "student"})
         enrollment_for(tutor_id, student_id, transaction)
+        lesson = db().lessons.find_one({"_id": requested_lesson_id, "tutor_id": tutor_id,
+                                        "student_id": student_id,
+                                        "status": {"$nin": ["cancelled", "cancelled_late"]}},
+                                       {"_id": 1}, session=transaction)
+        if not lesson:
+            raise Problem("Choose a lesson for this student and tutor.")
         assignment = {
             "tutor_id": tutor_id, "student_id": student_id, "title": title,
+            "lesson_id": lesson["_id"],
             "instructions": instructions,
             "due_on": (due_on or next_homework_due(student_id, transaction)) if include_due else None,
             "created_at": now(),
@@ -206,12 +235,41 @@ def create():
 def detail(homework_id):
     assignment = get_assignment(homework_id)
     names = people((assignment["student_id"], assignment["tutor_id"]))
+    lesson = db().lessons.find_one({"_id": assignment["lesson_id"], "tutor_id": assignment["tutor_id"],
+                                    "student_id": assignment["student_id"]}, {"title": 1}) if assignment.get("lesson_id") else None
+    lesson_choices = list(db().lessons.find({"tutor_id": assignment["tutor_id"],
+                                             "student_id": assignment["student_id"],
+                                             "status": {"$nin": ["cancelled", "cancelled_late"]}},
+                                            {"title": 1, "start_at": 1}).sort("start_at", -1)) if g.user["role"] == "tutor" else []
     return render_template(
         "homework_detail.html", assignment=assignment, names=names,
+        lesson=lesson, lesson_choices=lesson_choices,
         photos=photo_rows(assignment["_id"]), resources=photo_rows(assignment["_id"], "assignment"),
         marked=photo_rows(assignment["_id"], "marked"), file_accept=FILE_ACCEPT,
     )
 
+
+
+@bp.post("/homework/<homework_id>/lesson")
+@requires("tutor")
+def link_lesson(homework_id):
+    assignment = get_assignment(homework_id)
+    lesson_id = object_id(request.form.get("lesson_id"))
+
+    def save(transaction):
+        current = lock_assignment(assignment, transaction)
+        lesson = db().lessons.find_one({"_id": lesson_id, "tutor_id": current["tutor_id"],
+                                        "student_id": current["student_id"],
+                                        "status": {"$nin": ["cancelled", "cancelled_late"]}},
+                                       {"_id": 1}, session=transaction)
+        if not lesson:
+            raise Problem("Choose a lesson for this student and tutor.")
+        db().homework.update_one({"_id": current["_id"]}, {"$set": {"lesson_id": lesson_id}},
+                                 session=transaction)
+
+    atomic(save)
+    flash("Homework lesson updated.")
+    return redirect(url_for("homework.detail", homework_id=homework_id), code=303)
 
 
 @bp.post("/homework/<homework_id>/photos")

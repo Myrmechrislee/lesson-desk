@@ -7,6 +7,7 @@ from .core import (
     int_field, local_datetime, lock_accounts, now, object_id, people, requires,
     stamp, text_field, time_minutes, today, zone,
 )
+from .lesson_titles import next_default_title
 from .recurring import HORIZON_WEEKS, booking_parties, extend_in_transaction, maintain_series, series_record, verify_recurring_conflicts
 from .scheduling import availability_calendar, availability_owner, change_calendar, occupied, open_slots, overlaps, verify_change_slot, verify_slot, weekly_windows
 
@@ -203,9 +204,14 @@ def new():
         topics, _ = tutor_topics()
     from .planning import timeline
     plans = {row["_id"]: row for row in db().course_plans.find({"_id": {"$in": [topic["_id"] for topic in topics]}})}
-    current_goals = {str(topic["_id"]): next((goal["title"] for goal in timeline(plans[topic["_id"]])
-                                               if goal["state"] == "current"), "")
-                     for topic in topics if topic["_id"] in plans}
+    current_goals = {}
+    for topic in topics:
+        plan = plans.get(topic["_id"])
+        goal = next((row["title"] for row in timeline(plan) if row["state"] == "current"), "") if plan else ""
+        current_goals[str(topic["_id"])] = next_default_title(
+            db(), topic["student_id"], topic["_id"], goal or (plan.get("title") if plan else None)
+            or topic.get("topic", "General lessons"),
+        )
     return render_template("lesson_new.html", enrollments=enrollments, topics=topics, names=names,
                            tutors=tutors, current_goals=current_goals, default_day=today() + timedelta(days=1))
 
@@ -328,24 +334,31 @@ def create():
         from .planning import timeline
         plan = db().course_plans.find_one({"_id": enrollment["_id"]}, session=transaction)
         current_goal = next((goal["title"] for goal in timeline(plan) if goal["state"] == "current"), "") if plan else ""
-        title = requested_title or current_goal or enrollment.get("topic", "General lessons")
+        default_title = current_goal or (plan.get("title") if plan else None) or enrollment.get("topic", "General lessons")
+        automatic_title = not requested_title or request.form.get("auto_title") == "yes"
+        title = requested_title if not automatic_title else default_title
         if mode == "forever":
             series = series_record(tutor_id, student_id, enrollment, title, first, minutes,
-                                   skip_availability=skip_availability, created_by=g.user["_id"])
+                                   skip_availability=skip_availability, created_by=g.user["_id"],
+                                   auto_title=automatic_title)
             verify_recurring_conflicts(series, transaction)
             db().lesson_series.insert_one(series, session=transaction)
             extend_in_transaction(series, day + timedelta(weeks=HORIZON_WEEKS), transaction, strict=True)
             return
         created_at = now()
         records = []
+        reserved_titles = set()
         for start in starts:
             end = start + duration
             try:
                 verify_slot(tutor_id, student_id, start, end, skip_availability=skip_availability, session=transaction)
             except Problem as error:
                 raise Problem(f"{stamp(start, 'full')}: {error.message}", error.status) from None
+            lesson_title = next_default_title(db(), student_id, enrollment["_id"], default_title,
+                                               session=transaction, reserved=reserved_titles) if automatic_title else title
+            reserved_titles.add(lesson_title)
             records.append({
-                "tutor_id": tutor_id, "student_id": student_id, "title": title,
+                "tutor_id": tutor_id, "student_id": student_id, "title": lesson_title,
                 "start_at": start, "end_at": end, "status": "scheduled",
                 "rate_cents": enrollment["rate_cents"], "invoice_id": None, "created_at": created_at,
                 "topic_id": enrollment["_id"], "topic": enrollment.get("topic", "General lessons"),
@@ -416,10 +429,15 @@ def detail(lesson_id):
     from .planning import lesson_context
     lesson = get_lesson(lesson_id)
     names = people((lesson["student_id"], lesson["tutor_id"]))
+    assignments = list(db().homework.find({"lesson_id": lesson["_id"],
+                                           "tutor_id": lesson["tutor_id"],
+                                           "student_id": lesson["student_id"]}).sort("created_at", -1))
     if g.user["role"] == "admin":
-        return render_template("lesson_admin.html", lesson=lesson, names=names, statuses=STATUSES)
+        return render_template("lesson_admin.html", lesson=lesson, names=names, statuses=STATUSES,
+                               assignments=assignments)
     return render_template(
         "lesson_detail.html", lesson=lesson, names=names, statuses=STATUSES,
+        assignments=assignments,
         current=now(), local_day=stamp(lesson["start_at"], "input")[:10],
         can_charge=can_charge_cancellation(lesson, now()),
         **lesson_context(lesson),

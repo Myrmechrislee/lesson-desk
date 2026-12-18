@@ -12,4 +12,5 @@
   {% if lesson.availability_override %}<p class="meta">Booked by an administrator outside availability checks.</p>{% endif %}
   <a class="text-link" href="{{ url_for('lessons.availability', account_id=lesson.student_id) }}">Edit student's availability</a>
 </section>
+{% include 'lesson_homework.html' %}
 {% endblock %}

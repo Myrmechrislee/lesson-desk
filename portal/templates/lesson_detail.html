@@ -25,6 +25,7 @@
 </div>
 {% if lesson.topic %}<p class="meta">Learning topic: {{ lesson.topic }}{% if is_tutor %} · {{ lesson.rate_cents|money }} per lesson{% endif %}{% if lesson.series_id %} · Weekly booking{% endif %}</p>{% endif %}
 {% include 'lesson_planning.html' %}
+{% include 'lesson_homework.html' %}
 {% if lesson.cancelled_by_parent %}
   <section class="panel form-panel narrow">
     <h2>Parent cancellation</h2>

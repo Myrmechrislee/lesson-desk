@@ -3,6 +3,9 @@
 .course-plan-card:hover { border-color:var(--accent,#497363); }
 .course-plan-card h2 { margin:.35rem 0 1rem; }
 .course-timeline { list-style:none; padding:0; margin:.75rem 0 0; max-height:420px; overflow-y:auto; scroll-behavior:smooth; }
+.course-progress { margin:.75rem 0; padding:.65rem .8rem; border-radius:8px; font-size:.9rem; }
+.course-progress.ahead { color:#205d3e; background:#eaf5eb; }
+.course-progress.behind { color:#8a4c21; background:#fff1e5; }
 .timeline-goal { display:flex; align-items:flex-start; gap:.7rem; padding:1rem .65rem; border-left:2px solid #d9dfdc; margin-left:14px; }
 .timeline-goal time { display:block; font-size:.75rem; margin-bottom:.3rem; }
 .timeline-goal strong { display:block; font-size:.9rem; line-height:1.5; }

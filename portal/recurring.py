@@ -5,6 +5,7 @@ from datetime import timedelta
 from bson import ObjectId
 
 from .core import Problem, atomic, boundary, date_field, db, local_datetime, lock_accounts, now, schedule_zone, time_minutes, today, zone
+from .lesson_titles import next_default_title
 from .scheduling import verify_slot, weekly_intervals
 
 HORIZON_WEEKS = 12
@@ -62,11 +63,12 @@ def booking_parties(tutor_id, student_id, transaction):
     return parent_id
 
 
-def series_record(tutor_id, student_id, enrollment, title, first, minutes, *, skip_availability=False, created_by=None):
+def series_record(tutor_id, student_id, enrollment, title, first, minutes, *, skip_availability=False, created_by=None,
+                  auto_title=False):
     return {
         "_id": ObjectId(), "tutor_id": tutor_id, "student_id": student_id,
         "topic_id": enrollment["_id"], "topic": enrollment.get("topic", "General lessons"),
-        "title": title, "minutes": minutes, "first_on": first[:10], "time": first[11:],
+        "title": title, "auto_title": auto_title, "minutes": minutes, "first_on": first[:10], "time": first[11:],
         "start_at": local_datetime(first), "timezone": zone().key,
         "skip_availability": skip_availability, "created_by": created_by or tutor_id,
         "next_on": first[:10], "active": True, "created_at": now(), "next_check_at": now(),
@@ -80,6 +82,12 @@ def extend_in_transaction(series, until, transaction, *, strict=False):
     }, session=transaction)
     if not enrollment:
         raise Problem("The learning topic for this weekly booking is no longer linked.", 409)
+    default_title = series["title"]
+    if series.get("auto_title"):
+        from .planning import timeline
+        plan = database.course_plans.find_one({"_id": enrollment["_id"]}, session=transaction)
+        default_title = next((goal["title"] for goal in timeline(plan) if goal["state"] == "current"), "") if plan else ""
+        default_title = default_title or (plan.get("title") if plan else None) or enrollment.get("topic", "General lessons")
     day = date_field(series["next_on"])
     created = 0
     issue = None
@@ -93,10 +101,12 @@ def extend_in_transaction(series, until, transaction, *, strict=False):
                 verify_slot(series["tutor_id"], series["student_id"], start, end,
                             excluding_series=series["_id"],
                             skip_availability=series.get("skip_availability", False), session=transaction)
+                lesson_title = next_default_title(database, series["student_id"], enrollment["_id"], default_title,
+                                                   session=transaction) if series.get("auto_title") else series["title"]
                 database.lessons.insert_one({
                     "tutor_id": series["tutor_id"], "student_id": series["student_id"],
                     "topic_id": enrollment["_id"], "topic": enrollment.get("topic", "General lessons"),
-                    "title": series["title"], "start_at": start, "end_at": end,
+                    "title": lesson_title, "start_at": start, "end_at": end,
                     "status": "scheduled", "rate_cents": enrollment["rate_cents"],
                     "invoice_id": None, "created_at": now(),
                     "series_id": series["_id"], "occurrence_on": day.isoformat(),

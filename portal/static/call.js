@@ -6,6 +6,7 @@
   const $ = selector => root.querySelector(selector), $$ = selector => [...root.querySelectorAll(selector)];
   const dialog = $('[data-call-dialog]'), videoSource = $('[data-call-video-source]'), audioSource = $('[data-call-audio-source]');
   const enabled = {audio: true, video: true}, peers = new Map(), receivedSignals = new Set();
+  const microphoneDenied = 'Cannot join call, website does not have permission from browser to access microphone';
   let stream = window.MediaStream ? new MediaStream() : null, sessionId = null, polling = false, joining = false, ready = false, closed = false;
   let audioContext, selfMeter, meterTimer, networkTimer, pollTimer, lastPoll = Date.now(), playbackUrl, recorder;
   let configurationVersion = 0, configurationPromise, stopped = false, silentSince = performance.now();
@@ -86,6 +87,17 @@
     };
     return desired.audio || desired.video ? navigator.mediaDevices.getUserMedia(constraints) : new MediaStream();
   }
+  async function requireMicrophonePermission() {
+    if (!navigator.mediaDevices?.getUserMedia) throw new Error(microphoneDenied);
+    try {
+      const permissionStream = await navigator.mediaDevices.getUserMedia({audio:true, video:false});
+      permissionStream.getTracks().forEach(track => track.stop());
+    } catch (error) {
+      if (error.name === 'NotAllowedError' || error.name === 'SecurityError' || error.name === 'PermissionDeniedError')
+        throw new Error(microphoneDenied);
+      throw error;
+    }
+  }
   function configure() {
     configurationVersion++; ready = false;
     if (configurationPromise) return configurationPromise;
@@ -113,7 +125,7 @@
           if (version === configurationVersion) return true;
         } catch (error) {
           if (version !== configurationVersion) continue;
-          message(error.name === 'NotAllowedError' ? 'Device permission was denied. Allow access, or turn camera and microphone off to join.' : error.message);
+          message(error.name === 'NotAllowedError' ? 'Device permission was denied. Allow browser access and try again.' : error.message);
           return false;
         }
       }
@@ -315,6 +327,7 @@
     joining = true; $('[data-call-join]').disabled = true;
     try {
       try { context(); } catch {} stopped = false;
+      await requireMicrophonePermission();
       if (!ready && !await (configurationPromise || configure())) return;
       const data = await api(root.dataset.session, {action: 'join', ...mediaState()});
       sessionId = data.id; closed = false; receivedSignals.clear(); joinedUI(true); dialog.close();

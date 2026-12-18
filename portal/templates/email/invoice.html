@@ -14,6 +14,7 @@
           <p style="margin:0 0 24px;">Your invoice from <strong>{{ invoice.supplier.name }}</strong> is ready. Use the link below to download the PDF.</p>
           <table role="presentation" style="width:100%;border-collapse:collapse;background-color:#eaf0e7;">
             <tr><td style="padding:18px 20px 4px;color:#586a60;">Invoice</td><td align="right" style="padding:18px 20px 4px;font-weight:bold;">{{ invoice.number }}</td></tr>
+            {% if invoice.reference_number %}<tr><td style="padding:4px 20px;color:#586a60;">Reference</td><td align="right" style="padding:4px 20px;">{{ '%04d'|format(invoice.reference_number|int) }}</td></tr>{% endif %}
             <tr><td style="padding:4px 20px;color:#586a60;">Payment due</td><td align="right" style="padding:4px 20px;">{{ invoice.due_on|day_label }}</td></tr>
             <tr><td style="padding:8px 20px 18px;font-weight:bold;">Total</td><td align="right" style="padding:8px 20px 18px;font-size:24px;font-weight:bold;color:#235745;">{{ invoice.total_cents|money }} <span style="font-size:13px;">{{ invoice.currency }}</span></td></tr>
           </table>

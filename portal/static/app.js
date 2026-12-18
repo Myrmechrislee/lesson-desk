@@ -3,6 +3,10 @@
 const homeworkForm = document.querySelector('[data-homework-form]');
 if (homeworkForm) {
   const student = homeworkForm.elements.namedItem('student_id');
+  const lesson = homeworkForm.elements.namedItem('lesson_id');
+  const lessonHelp = homeworkForm.querySelector('[data-homework-lesson-help]');
+  const selectedLesson = lesson.selectedOptions[0];
+  if (selectedLesson?.dataset.studentId) student.value = selectedLesson.dataset.studentId;
   const includeDue = homeworkForm.querySelector('[data-homework-include-due]');
   const due = homeworkForm.elements.namedItem('due');
   const help = homeworkForm.querySelector('[data-homework-due-help]');
@@ -11,13 +15,34 @@ if (homeworkForm) {
     homeworkForm.querySelector('[data-homework-due-field]').hidden = !includeDue.checked;
     help.hidden = !includeDue.checked;
   };
-  student.addEventListener('change', () => {
+  const filterLessons = () => {
+    for (const option of lesson.options) {
+      if (!option.value) continue;
+      option.hidden = option.dataset.studentId !== student.value;
+      option.disabled = option.hidden;
+    }
+    if (lesson.selectedOptions[0]?.disabled || !lesson.value) {
+      const preferred = student.selectedOptions[0]?.dataset.defaultLesson;
+      lesson.value = preferred && lesson.querySelector(`option[value="${preferred}"]:not(:disabled)`) ? preferred : '';
+    }
+    lessonHelp.textContent = student.value ?
+      (lesson.querySelector('option:not(:disabled)[value]:not([value=""])') ? 'Choose the lesson this homework belongs to.' : 'No lesson is available for this student. Schedule a lesson first.') :
+      'Choose a student to see their lessons.';
+  };
+  const updateDue = () => {
     due.value = student.selectedOptions[0]?.dataset.defaultDue || '';
     help.textContent = due.value ? 'Set to the day before this student’s next scheduled lesson. You can change it.' :
       student.value ? 'No upcoming lesson is booked. Choose a date, or untick “Include a due date”.' :
       'Choose a student to set the due date to the day before their next lesson. You can change it.';
+  };
+  student.addEventListener('change', () => {
+    lesson.value = '';
+    filterLessons();
+    updateDue();
   });
   includeDue.addEventListener('change', toggleDue);
+  filterLessons();
+  if (student.value) updateDue();
   toggleDue();
 }
 
@@ -172,6 +197,7 @@ if (bookingForm) {
   const student = bookingForm.querySelector("[data-booking-student]");
   const topic = bookingForm.querySelector("[data-booking-topic]");
   const title = bookingForm.querySelector("[data-booking-title]");
+  const autoTitle = bookingForm.querySelector("[data-booking-auto-title]");
   const repeat = bookingForm.querySelector("[data-booking-repeat]");
   const weeksGroup = bookingForm.querySelector("[data-booking-weeks]");
   const weeks = weeksGroup.querySelector("input");
@@ -185,14 +211,13 @@ if (bookingForm) {
   const submit = bookingForm.querySelector("[data-booking-submit]");
   let controller;
   let timer;
-  let previousTitle = "";
 
   const selectTopic = () => {
     const selected = topic.selectedOptions[0];
     const defaultTitle = selected?.dataset.currentGoal || selected?.dataset.topic || "";
-    if (!title.value || title.value === previousTitle) title.value = defaultTitle;
-    previousTitle = defaultTitle;
+    if (!title.value || autoTitle.value === 'yes') title.value = defaultTitle;
   };
+  title.addEventListener('input', () => { autoTitle.value = title.value ? 'no' : 'yes'; });
   const filterTopics = () => {
     for (const option of topic.options) {
       if (!option.value) continue;

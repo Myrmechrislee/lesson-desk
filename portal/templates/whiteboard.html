@@ -28,7 +28,7 @@
     <canvas data-board-canvas tabindex="0" aria-label="Lesson whiteboard. Escape closes an open tool menu or selects the select tool. Drag empty space to select an area; hold Space to pan. Use the toolbar to draw."></canvas>
     <div class="board-cursors" data-board-cursors aria-hidden="true"></div>
     <div class="board-return"><a href="{{ url_for('lessons.detail', lesson_id=lesson._id) }}">← Lesson</a></div>
-    <header class="board-heading"><h1>{{ lesson.title }}</h1><p>{{ lesson.start_at|stamp('date') }} <span>·</span> {{ student_name }}</p></header>
+    <header class="board-heading" title="{{ lesson.title }}"><h1>{{ lesson.title }}</h1><p>{{ lesson.start_at|stamp('date') }} <span>·</span> {{ student_name }}</p></header>
     <div class="board-actions"><span class="board-status" data-board-status role="status">Opening board…</span><button type="button" data-board-action="export">Download PNG</button><button type="button" data-board-action="fullscreen" aria-label="Toggle whiteboard fullscreen">⛶</button></div>
     <div class="board-presence" data-board-presence aria-label="Currently viewing" aria-live="polite">Connecting…</div>
     <div class="board-options" role="toolbar" aria-label="Board actions">

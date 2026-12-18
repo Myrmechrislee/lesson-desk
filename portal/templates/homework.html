@@ -17,6 +17,7 @@
         <div class="file-mark" aria-hidden="true"></div>
         <div class="row-body"><strong>{{ item.title }}</strong>
           <small>{{ names[item.student_id].name if is_tutor or g.user.role == 'parent' else names[item.tutor_id].name }}{% if g.user.role == 'parent' %} · {{ names[item.tutor_id].name }}{% endif %}{% if item.due_on %} · Due {{ item.due_on|day_label }}{% endif %}</small>
+          {% if item.lesson_id and lessons.get(item.lesson_id) %}<small>Lesson: {{ lessons[item.lesson_id].title }}</small>{% endif %}
           <small>{% if item.submitted_at and item.marked_at and item.marked_submission_at == item.submitted_at %}Marked · Completed{% if item.grade %} · Grade: {{ item.grade }}{% endif %}{% elif item.submitted_at %}Submitted for marking{% else %}In progress{% endif %}</small>
         </div>
         <span class="pill" data-assignment-count="{{ item._id }}">{{ counts[item._id] or 0 }} {{ 'file' if counts[item._id] == 1 else 'files' }}</span>

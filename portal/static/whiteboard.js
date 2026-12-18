@@ -658,13 +658,13 @@
   function addTemplate(kind) {if(!loaded)return;const p=center(),e=base('template',{x:p.x-300,y:p.y-220},600,440);e.template=kind;e.color='#243d35';apply([{id:e.id,element:e}]);choose('select');selection.add(e.id);draw();$('.board-templates').open=false;}
   $$('[data-board-template]').forEach(b=>b.addEventListener('click',()=>addTemplate(b.dataset.boardTemplate)));
   function addAssetPages(assets, at, offset=0) {
-    const changes=[];let y=at.y;
+    const changes=[];let x=at.x+offset;
     for(const asset of assets){
       const w=Math.min(640,asset.width),h=w*asset.height/asset.width;
-      const e=base('image',{x:at.x+offset,y},w,h);e.asset_id=asset.id;
-      changes.push({id:e.id,element:e});y+=h+35;
+      const e=base('image',{x,y:at.y},w,h);e.asset_id=asset.id;
+      changes.push({id:e.id,element:e});x+=w+35;
     }
-    apply(changes);return changes;
+    apply(changes);return {changes,width:x-at.x-offset};
   }
   async function importFiles(files,at=center()) {
     if(!loaded||importing)return;importing=true;
@@ -674,13 +674,30 @@
         if(file.size>8*1024*1024)throw new Error('Each PDF or image must be 8 MB or smaller.');
         setStatus(`Importing ${file.name}…`);const form=new FormData();form.append('file',file);
         const response=await fetch(root.dataset.assets,{method:'POST',headers:{'X-CSRFToken':root.dataset.token},body:form});if(!response.ok)throw new Error(await responseError(response));
-        const {assets}=await response.json();added.push(...addAssetPages(assets,at,offset));offset+=700;
+        const {assets}=await response.json(),placed=addAssetPages(assets,at,offset);
+        added.push(...placed.changes);offset+=placed.width;
       }
       choose('select',false);added.forEach(change=>selection.add(change.id));draw();
     }catch(error){setStatus(error.message,true);}finally{importing=false;$('[data-board-upload]').value='';}
   }
   $('[data-board-upload]').addEventListener('change',event=>importFiles([...event.target.files]));
   const homeworkMenu=$('[data-board-homework]'), homeworkList=$('[data-board-homework-list]');
+  async function addHomeworkFiles(files) {
+    if(importing||!loaded)return;
+    importing=true;
+    const at=center(),added=[];let offset=0;
+    try {
+      for(const file of files){
+        setStatus(`Adding ${file.filename}…`);
+        const response=await fetch(`${root.dataset.homework}/${encodeURIComponent(file.id)}`,{method:'POST',headers:{'X-CSRFToken':root.dataset.token}});
+        if(!response.ok)throw new Error(await responseError(response));
+        const {assets}=await response.json(),placed=addAssetPages(assets,at,offset);
+        added.push(...placed.changes);offset+=placed.width;
+      }
+      homeworkMenu.open=false;
+    }catch(error){setStatus(error.message,true);}
+    finally{choose('select',false);added.forEach(change=>selection.add(change.id));draw();importing=false;}
+  }
   async function loadHomework() {
     homeworkList.textContent='Loading homework files…';
     try {
@@ -692,22 +709,20 @@
         if(!assignment.files.length)continue;
         const group=document.createElement('section'),heading=document.createElement('h3');
         heading.textContent=assignment.title;group.append(heading);
+        const supported=assignment.files.filter(file=>file.supported);
+        if(supported.length){
+          const all=document.createElement('button');all.type='button';all.className='board-homework-all';
+          all.textContent=supported.length===assignment.files.length?'Add all files':'Add all compatible files';
+          all.setAttribute('aria-label',`${all.textContent} from ${assignment.title}`);
+          all.addEventListener('click',()=>addHomeworkFiles(supported));group.append(all);
+        }
         for(const file of assignment.files){
           const row=document.createElement('div');row.className='board-homework-file';
           const name=document.createElement('span');name.textContent=`${file.filename} · ${file.kind}`;row.append(name);
           if(file.supported){
             const button=document.createElement('button');button.type='button';button.textContent='Add';
             button.setAttribute('aria-label',`Add ${file.filename} to whiteboard`);
-            button.addEventListener('click',async()=>{
-              if(importing||!loaded)return;importing=true;button.disabled=true;
-              try {
-                setStatus(`Adding ${file.filename}…`);
-                const response=await fetch(`${root.dataset.homework}/${encodeURIComponent(file.id)}`,{method:'POST',headers:{'X-CSRFToken':root.dataset.token}});
-                if(!response.ok)throw new Error(await responseError(response));
-                const {assets}=await response.json(),changes=addAssetPages(assets,center());
-                choose('select',false);changes.forEach(change=>selection.add(change.id));draw();homeworkMenu.open=false;
-              }catch(error){setStatus(error.message,true);}finally{button.disabled=false;importing=false;}
-            });row.append(button);
+            button.addEventListener('click',()=>addHomeworkFiles([file]));row.append(button);
           } else {
             const note=document.createElement('small');note.textContent='Convert to PDF to add';row.append(note);
           }
@@ -718,6 +733,16 @@
     }catch(error){homeworkList.textContent=error.message;}
   }
   homeworkMenu.addEventListener('toggle',()=>{if(homeworkMenu.open)loadHomework();});
+  const goalsMenu=$('.board-goals');
+  goalsMenu?.addEventListener('toggle',()=>{
+    if(!goalsMenu.open)return;
+    requestAnimationFrame(()=>{
+      const menu=goalsMenu.querySelector('.board-goals-menu');
+      const unticked=[...menu.querySelectorAll('.timeline-goal')].filter(row=>row.querySelector('.goal-check')?.getAttribute('aria-checked')==='false' || row.querySelector('.goal-check')?.textContent.trim()==='○');
+      const last=unticked.at(-1);
+      menu.scrollTop=last?Math.max(0,menu.scrollTop+last.getBoundingClientRect().top-menu.getBoundingClientRect().top-45):0;
+    });
+  });
   stage.addEventListener('dragenter',event=>{if(event.dataTransfer.types.includes('Files')){event.preventDefault();dragDepth++;$('[data-board-drop]').hidden=false;}});
   stage.addEventListener('dragover',event=>{event.preventDefault();event.dataTransfer.dropEffect='copy';});
   stage.addEventListener('dragleave',()=>{if(--dragDepth<=0){dragDepth=0;$('[data-board-drop]').hidden=true;}});

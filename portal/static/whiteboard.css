@@ -11,7 +11,7 @@
 .board-return { top: 16px; left: 16px; padding: .7rem 1rem; }
 .board-return a { color: var(--ink); text-decoration: none; font-size: .85rem; font-weight: 600; }
 .board-heading { top: 12px; left: 50%; transform: translateX(-50%); text-align: center; padding: .6rem 1.5rem; max-width: 40%; pointer-events: none; }
-.board-heading h1 { margin: 0; font-size: 1rem; overflow: hidden; text-overflow: ellipsis; white-space: nowrap; }
+.board-heading h1 { margin: 0; font-size: 1rem; white-space: normal; overflow-wrap: anywhere; }
 .board-heading p { font-size: .75rem; margin: .25rem 0 0; color: #61765e; }
 .board-heading p span { margin: 0 .3rem; }
 .board-actions { top: 16px; right: 16px; display: flex; align-items: center; gap: .4rem; padding: .3rem; }
@@ -34,6 +34,7 @@
 .board-homework-menu > strong, .board-goals-menu > strong { font-size: .86rem; }
 .board-homework-menu .meta, .board-goals-menu .meta { white-space: normal; line-height: 1.4; margin: .45rem 0 .75rem; }
 .board-homework-menu h3 { margin: .8rem 0 .3rem; font-size: .8rem; }
+.board-options .board-homework-all { display:block; width:100%; margin:.3rem 0 .5rem; border:1px solid #cbdccf; border-radius:6px; background:#edf5ec; text-align:center; }
 .board-homework-file { display: flex; justify-content: space-between; align-items: center; gap: .6rem; border-top: 1px solid #e5eae7; padding: .4rem 0; }
 .board-homework-file span { min-width: 0; overflow-wrap: anywhere; }
 .board-homework-file small { color: #8b6154; text-align: right; white-space: normal; }

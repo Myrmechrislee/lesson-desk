@@ -41,7 +41,7 @@
           {% for invoice in invoices %}
             {% set archived = invoice.source == 'invoice-system' %}
             <tr>
-              <td><strong>{{ invoice.display_number if archived else invoice.number }}</strong><small>{{ invoice.issued_on|day_label if archived else invoice.issued_at|stamp('date') }}</small>{% if archived %}<small>Invoice System · Ref {{ invoice.reference_number }}</small>{% elif invoice.edited_at %}<small>Updated {{ invoice.edited_at|stamp('date') }}</small>{% endif %}</td>
+              <td><strong>{{ invoice.display_number if archived else invoice.number }}</strong><small>{{ invoice.issued_on|day_label if archived else invoice.issued_at|stamp('date') }}</small>{% if invoice.reference_number %}<small>{{ 'Invoice System · ' if archived else '' }}Ref {{ invoice.reference_number if archived else '%04d'|format(invoice.reference_number|int) }}</small>{% endif %}{% if not archived and invoice.edited_at %}<small>Updated {{ invoice.edited_at|stamp('date') }}</small>{% endif %}</td>
               {% if is_admin %}<td>{{ tutor_names[invoice.tutor_id].name }}</td>{% endif %}
               {% if is_staff %}
                 <td>{{ invoice.recipient.name }}</td>

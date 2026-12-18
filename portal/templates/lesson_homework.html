@@ -1,0 +1,16 @@
+<section class="panel form-panel lesson-homework">
+  <div class="panel-head"><h2>Homework</h2>{% if g.user.role == 'tutor' %}<a class="button secondary compact" href="{{ url_for('homework.new', lesson_id=lesson._id) }}">Assign homework</a>{% endif %}</div>
+  {% if assignments %}
+    {% for assignment in assignments %}
+      <article class="lesson-homework-item">
+        <h3>{% if g.user.role != 'admin' %}<a href="{{ url_for('homework.detail', homework_id=assignment._id) }}">{{ assignment.title }}</a>{% else %}{{ assignment.title }}{% endif %}</h3>
+        <p><strong>{{ 'Completed' if assignment.submitted_at else 'Not completed' }}</strong>{% if assignment.due_on %} · Due {{ assignment.due_on|day_label }}{% endif %}</p>
+        <div class="markdown-body">{{ assignment.instructions|markdown }}</div>
+        {% if assignment.submission_notes %}<p class="preformatted"><strong>Student work or notes:</strong> {{ assignment.submission_notes }}</p>{% endif %}
+        <p><strong>Score:</strong> {{ assignment.grade or 'Not scored' }}</p>
+        <p><strong>Feedback:</strong> {{ assignment.marking_feedback or 'No feedback yet.' }}</p>
+        {% if assignment.marked_at and assignment.marked_submission_at != assignment.submitted_at %}<p class="meta">The score and feedback are from an earlier submission.</p>{% endif %}
+      </article>
+    {% endfor %}
+  {% else %}<p class="meta">No homework is linked to this lesson.</p>{% endif %}
+</section>

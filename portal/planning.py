@@ -134,6 +134,22 @@ def timeline(plan, reference=None):
     )} for row in rows]
 
 
+def schedule_progress(plan, reference=None):
+    """Compare goals achieved with goals due by the local calendar day."""
+    rows = timeline(plan, reference)
+    if not rows:
+        return {"difference": 0, "message": ""}
+    reference_day = (reference or now()).astimezone(current_app.extensions["zone"]).date() if has_app_context() else (reference or now()).date()
+    difference = sum(bool(row["completed"]) for row in rows) - sum(
+        row["due_date"] <= reference_day.isoformat() for row in rows
+    )
+    count = abs(difference)
+    unit = "goal" if count == 1 else "goals"
+    message = (f"Congratulations! You are {count} {unit} ahead of schedule." if difference > 0 else
+               f"You are {count} {unit} behind schedule." if difference < 0 else "")
+    return {"difference": difference, "message": message}
+
+
 def lesson_context(lesson):
     topic_id = lesson.get("topic_id")
     if not topic_id:
@@ -144,7 +160,9 @@ def lesson_context(lesson):
     plan = (db().course_plans.find_one({"_id": topic_id}) or {
         "_id": topic_id, "title": topic.get("topic", "General lessons"), "body": "", "goals": [], "revision": 0,
     }) if topic else None
-    return {"course_topic": topic, "course_plan": plan, "course_timeline": timeline(plan) if plan else [], "ai_available": bool(current_app.config.get("OPENROUTER_API_KEY"))}
+    return {"course_topic": topic, "course_plan": plan, "course_timeline": timeline(plan) if plan else [],
+            "course_progress": schedule_progress(plan) if plan else {"difference": 0, "message": ""},
+            "ai_available": bool(current_app.config.get("OPENROUTER_API_KEY"))}
 
 
 @bp.get("/course-plans")
@@ -163,6 +181,7 @@ def detail(topic_id):
     plan = get_plan(topic_id)
     files = list(db().course_plan_files.find({"topic_id": topic["_id"]}, {"data": 0}).sort("created_at", 1))
     return render_template("course_plan.html", topic=topic, plan=plan, timeline=timeline(plan),
+                           course_progress=schedule_progress(plan),
                            names=people((topic["student_id"], topic["tutor_id"])), files=files,
                            file_accept=FILE_ACCEPT, schema=SCHEMA if g.user["role"] == "tutor" else None,
                            plan_json=export_plan(plan) if g.user["role"] == "tutor" else None)
@@ -278,7 +297,9 @@ def check_goal(topic_id, goal_id):
     if not result:
         abort(404)
     if request.headers.get("Accept") == "application/json":
-        return {"completed": completed, "revision": result["revision"], "timeline": [{"id": row["id"], "state": row["state"], "completed": row["completed"]} for row in timeline(result)]}
+        return {"completed": completed, "revision": result["revision"],
+                "progress": schedule_progress(result),
+                "timeline": [{"id": row["id"], "state": row["state"], "completed": row["completed"]} for row in timeline(result)]}
     return redirect(url_for("planning.detail", topic_id=topic_id), code=303)
 
 

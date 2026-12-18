@@ -64,6 +64,8 @@ def test_whiteboard_access_is_lesson_scoped(app, database, users, role, allowed)
     if allowed:
         assert b"whiteboard.js" in page.data
         assert b"Circular functions" in page.data
+        assert b"Empty number line" in page.data
+        assert "Number line −10 to 10".encode() in page.data
 
 
 def test_whiteboard_csp_allows_only_the_pinned_mathjax_styles(app, database, users):
@@ -311,6 +313,8 @@ def test_shape_styles_and_blank_templates_round_trip(app, database, users):
     changes = [
         {"id": "shape", "element": text_object("shape", type="polygon", sides=5, fill="#f3bc74", width=8)},
         {"id": "blank", "element": text_object("blank", type="template", template="cartesian-blank")},
+        {"id": "empty-line", "element": text_object("empty-line", type="template", template="number-line-blank", w=600, h=160)},
+        {"id": "numbered-line", "element": text_object("numbered-line", type="template", template="number-line", w=600, h=160)},
         {"id": "sets", "element": text_object("sets", type="template", template="venn")},
         {"id": "outline", "element": text_object("outline", type="ellipse", fill="transparent")},
     ]
@@ -320,6 +324,8 @@ def test_shape_styles_and_blank_templates_round_trip(app, database, users):
     assert elements["shape"]["fill"] == "#f3bc74"
     assert elements["shape"]["width"] == 8
     assert elements["blank"]["template"] == "cartesian-blank"
+    assert (elements["empty-line"]["template"], elements["empty-line"]["h"]) == ("number-line-blank", 160)
+    assert (elements["numbered-line"]["template"], elements["numbered-line"]["h"]) == ("number-line", 160)
     assert elements["sets"]["template"] == "venn"
     assert elements["outline"]["fill"] == "transparent"
     for extra in [{"sides": 2}, {"sides": 13}, {"sides": True}, {"sides": 3.5},

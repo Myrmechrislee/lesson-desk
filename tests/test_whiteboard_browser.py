@@ -22,7 +22,7 @@ def test_whiteboard_imports_pages_left_to_right_and_adds_all_homework_files(app,
     lesson = lesson_record(database, users, 'student', now() - timedelta(minutes=1),
                            topic_id=topic['_id'], topic='Mathematics')
     plan = validate_plan({'version': 1, 'title': 'Mathematics', 'body': '', 'goals': [
-        {'title': f'Goal {number}', 'due_at': f'2099-01-{number:02d}', 'completed': False}
+        {'title': f'Goal {number}', 'due_at': f'2099-01-{number:02d}', 'completed': number <= 4}
         for number in range(1, 13)
     ]})
     database.course_plans.insert_one({'_id': topic['_id'], **plan})
@@ -84,14 +84,34 @@ def test_whiteboard_imports_pages_left_to_right_and_adds_all_homework_files(app,
                 assert len(added) == 2 and added[0]['y'] == added[1]['y']
                 assert added[1]['x'] >= added[0]['x'] + added[0]['w']
 
+                for kind in ('number-line-blank', 'number-line'):
+                    page.locator('.board-templates summary').click()
+                    page.locator(f'[data-board-template="{kind}"]').click()
+                    page.locator('[data-board-status]').filter(has_text='All changes saved').wait_for()
+                templates = [item for item in tutor.get(f'/lessons/{lesson["_id"]}/whiteboard/state').json['elements']
+                             if item['type'] == 'template']
+                assert {item['template'] for item in templates} == {'number-line-blank', 'number-line'}
+                assert all((item['w'], item['h']) == (600, 160) for item in templates)
+
                 page.locator('.board-goals summary').click()
                 menu = page.locator('.board-goals-menu')
                 page.wait_for_function("() => document.querySelector('.board-goals-menu').scrollTop > 0")
-                assert menu.evaluate('(node) => node.querySelector(".timeline-goal:last-child").getBoundingClientRect().top < node.getBoundingClientRect().bottom')
+                current = menu.locator('[data-current-goal]')
+                assert current.locator('strong').inner_text() == 'Goal 5'
+                assert menu.evaluate('''(node) => {
+                    const current = node.querySelector('[data-current-goal]').getBoundingClientRect();
+                    const menu = node.getBoundingClientRect();
+                    return current.top >= menu.top && current.top < menu.top + 90 &&
+                        node.querySelector('.timeline-goal:last-child').getBoundingClientRect().top > menu.bottom;
+                }''')
+                assert current.locator('.goal-check').evaluate('(node) => getComputedStyle(node).backgroundColor') == 'rgb(255, 255, 255)'
+                current.locator('.goal-check').click()
+                page.wait_for_function("() => document.querySelector('.board-goals-menu [data-current-goal] strong')?.textContent === 'Goal 6'")
                 page.locator('.board-goals summary').click()
                 menu.evaluate('(node) => node.scrollTop = 0')
                 page.locator('.board-goals summary').click()
                 page.wait_for_function("() => document.querySelector('.board-goals-menu').scrollTop > 0")
+                assert menu.locator('[data-current-goal] strong').inner_text() == 'Goal 6'
             finally:
                 browser.close()
     finally:

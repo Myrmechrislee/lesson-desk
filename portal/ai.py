@@ -156,10 +156,25 @@ def render_board(rows, lesson_id):
             draw.text(a, row.get("text", "")[:8000], fill=color, font=font)
         elif kind == "template":
             draw.rectangle([a, b], outline="#d4dcd8")
-            draw.line([point(x, y + h / 2), point(x + w, y + h / 2)], fill=color, width=width)
-            draw.line([point(x + w / 2, y), point(x + w / 2, y + h)], fill=color, width=width)
-            if row.get("template") == "unit-circle":
-                draw.ellipse([point(x + w / 4, y + h / 4), point(x + 3 * w / 4, y + 3 * h / 4)], outline=color, width=width)
+            if row.get("template") in {"number-line", "number-line-blank"}:
+                def line_point(px, py):
+                    return point(x + px * w / 600, y + py * h / 160)
+                draw.line([line_point(34, 78), line_point(566, 78)], fill=color, width=width)
+                for px in (34, 566):
+                    tip = 42 if px == 34 else 558
+                    for py in (73, 83):
+                        draw.line([line_point(px, 78), line_point(tip, py)], fill=color, width=width)
+                font = ImageFont.load_default(size=max(8, int(11 * scale * w / 600)))
+                for number in range(-10, 11):
+                    px = 60 + (number + 10) * 24
+                    draw.line([line_point(px, 71), line_point(px, 85)], fill=color, width=width)
+                    if row["template"] == "number-line":
+                        draw.text(line_point(px, 103), str(number), fill=color, font=font, anchor="mm")
+            else:
+                draw.line([point(x, y + h / 2), point(x + w, y + h / 2)], fill=color, width=width)
+                draw.line([point(x + w / 2, y), point(x + w / 2, y + h)], fill=color, width=width)
+                if row.get("template") == "unit-circle":
+                    draw.ellipse([point(x + w / 4, y + h / 4), point(x + 3 * w / 4, y + 3 * h / 4)], outline=color, width=width)
         elif kind == "image" and row.get("asset_id"):
             from .core import object_id
             asset = db().whiteboard_assets.find_one({"_id": object_id(row["asset_id"]), "lesson_id": lesson_id})

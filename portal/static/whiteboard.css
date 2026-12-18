@@ -39,7 +39,7 @@
 .board-homework-file span { min-width: 0; overflow-wrap: anywhere; }
 .board-homework-file small { color: #8b6154; text-align: right; white-space: normal; }
 .board-options .board-homework-file button { border: 1px solid #cbdccf; background: #edf5ec; flex: none; }
-.board-options .goal-check { width: 26px; height: 26px; padding: 0; border: 1px solid #cbd5cf; border-radius: 5px; font-size: 17px; }
+.board-options .goal-check { width: 26px; height: 26px; padding: 0; border: 1px solid #cbd5cf; border-radius: 5px; background: #fff; font-size: 17px; }
 .board-goals .course-timeline { max-height: none; }
 .board-help > div { width: 300px; padding: 1rem; line-height: 1.7; }
 .board-help > summary { width: 28px; height: 28px; padding: 0 !important; display: grid; place-items: center; border: 1px solid #8aa493 !important; border-radius: 50% !important; background: #f1f7ef; font-size: .85rem !important; font-weight: 700; }

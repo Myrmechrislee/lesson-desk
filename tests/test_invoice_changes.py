@@ -1,12 +1,26 @@
 from datetime import UTC, datetime, timedelta
 
 import pytest
+import pypdfium2 as pdfium
 from bson import ObjectId
 
 from portal.billing import deliver_next
 from portal.core import now
 from test_email_delivery import create_invoice
 from test_portal import app, database, users, post, sign_in
+
+
+def pdf_text(pdf):
+    with pdfium.PdfDocument(pdf) as document:
+        page = document[0]
+        try:
+            text_page = page.get_textpage()
+            try:
+                return text_page.get_text_range()
+            finally:
+                text_page.close()
+        finally:
+            page.close()
 
 
 def edit_data(invoice, **changes):
@@ -71,6 +85,7 @@ def test_resend_keeps_current_pdf_download_and_cannot_queue_duplicate(app, datab
     assert post(tutor, path + "/edit", **edit_data(invoice, line_0_amount="50", action="send")).status_code == 303
     saved = database.invoices.find_one({"_id": invoice["_id"]})
     assert saved["delivery"]["state"] == "queued"
+    assert saved["pdf"] != invoice["pdf"]
     first_message_id = saved["delivery"]["message_id"]
     assert post(tutor, path + "/resend").status_code == 409
     calls = []
@@ -81,7 +96,14 @@ def test_resend_keeps_current_pdf_download_and_cannot_queue_duplicate(app, datab
         assert not deliver_next()
     assert len(calls) == 1 and calls[0]["_id"] == saved["_id"]
     assert "pdf" not in calls[0]
-    assert sign_in(app, users["parent"]).get(path + "/pdf").data == saved["pdf"]
+    parent = sign_in(app, users["parent"])
+    history = parent.get("/invoices")
+    assert history.status_code == 200
+    assert b"Updated " in history.data and b"$50.00" in history.data
+    downloaded_pdf = parent.get(path + "/pdf").data
+    assert downloaded_pdf == saved["pdf"]
+    contents = pdf_text(downloaded_pdf)
+    assert "$50.00" in contents and "$65.00" not in contents
     assert post(tutor, path + "/resend").status_code == 303
     queued = database.invoices.find_one({"_id": invoice["_id"]})
     assert queued["delivery"]["message_id"] != first_message_id
@@ -89,6 +111,32 @@ def test_resend_keeps_current_pdf_download_and_cannot_queue_duplicate(app, datab
     assert queued["delivery"]["requested_by"] == users["tutor"]["_id"]
     assert queued["pdf"] == saved["pdf"]
     assert post(tutor, path + "/resend").status_code == 409
+
+
+def test_admin_revision_reaches_parent_history_and_pdf(app, database, users, monkeypatch):
+    invoice = create_invoice(app, database, users)
+    admin = sign_in(app, users["admin"])
+    path = f"/invoices/{invoice['_id']}"
+    assert post(admin, path + "/edit", **edit_data(invoice, line_0_amount="80", action="send")).status_code == 303
+    saved = database.invoices.find_one({"_id": invoice["_id"]})
+    assert saved["edited_by"] == users["admin"]["_id"]
+    assert saved["pdf"] != invoice["pdf"]
+
+    app.config.update(SMTP_HOST="smtp.example.test", MAIL_FROM="billing@example.test")
+    sent = []
+    monkeypatch.setattr("portal.billing.send_invoice", lambda row: sent.append(row["_id"]))
+    with app.app_context():
+        assert deliver_next()
+    assert sent == [invoice["_id"]]
+
+    parent = sign_in(app, users["parent"])
+    history = parent.get("/invoices")
+    assert history.status_code == 200
+    assert b"Updated " in history.data and b"$80.00" in history.data
+    downloaded_pdf = parent.get(path + "/pdf").data
+    assert downloaded_pdf == saved["pdf"]
+    contents = pdf_text(downloaded_pdf)
+    assert "$80.00" in contents and "$65.00" not in contents
 
 
 def test_only_invoice_staff_can_edit_or_resend(app, database, users):
